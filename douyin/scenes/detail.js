@@ -1,9 +1,8 @@
 // 详情页经营主玩法场景（与 scenes/feed.js 严格拆分）。
-// 竖屏四区域自上而下不重叠：顶部状态条 → 顾客区（派大星/蟹老板/章鱼哥 + 竖排订单卡）→ 灶台操作区（煎锅 + 餐盘 + 海绵宝宝主厨）→ 底部食材托盘。
-// 遵循 container.md：
-//   - 所有可点热区 ≥ 88×88 且落在安全区 app.box 内，box 外触点不接（留给宿主返回/个人页手势）
-//   - 不使用 ctx.clip()、不使用 shadowBlur、不弹出业务弹窗/Toast、无玩家文本输入、零外链/零图片素材
-//   - 静态背景、木台底板与厚涂图集均通过 createLayerCache 离屏烘焙，渲染帧零渐变开销
+// 连续竖屏插画场景：顶部物理 HUD 牌 → 出餐窗口带（顾客/递餐窗台/挂窗订单卡/收银机）→
+// 中部工作带（主厨海绵宝宝站立于组装台后 + 烤肉饼架 → 煎蛋铁板 → 组装操作台 → 酱汁小台）→
+// 底部带（全量配料器皿 + 自动可乐/雪碧饮料机 + 出餐托盘）。
+// 容器硬规：热区 ≥ 88×88 且落在安全区 app.box 内，零 ctx.clip()、零 shadowBlur、每帧零新建渐变。
 
 import {
   INGREDIENTS,
@@ -18,36 +17,46 @@ import {
   isUpgradeUnlocked,
   resetGame,
   retryCurrentLevel,
+  tapAssembly,
   tapBunBottom,
   tapBunTop,
+  tapDrink,
+  tapGriddle,
   tapGrill,
+  tapRegister,
+  tapSauce,
   tapServe,
   tapTopping,
+  tapWindow,
   tickGame,
 } from '../krabby-core.js';
 import { computeDetailLayout, hitRect } from '../krabby-layout.js';
 import {
+  bakeBottomTrayLedge,
+  bakeEateryBackground,
+  bakeKitchenWorkStage,
+  bakeParchmentSlip,
+  bakeServingWindowStage,
+  bakeStatusPlaques,
+  bakeWoodPlaque,
   createArtAtlas,
   drawBurgerStack,
+  drawCashRegisterDynamic,
   drawChefSpongeBob,
   drawCustomerAvatar,
-  drawCustomerWindowChrome,
-  drawEateryBackground,
+  drawGriddleDynamic,
+  drawGrillDynamic,
   drawGuideGlow,
   drawIngredientGlyph,
-  drawParchmentCard,
-  drawSkilletContents,
-  drawStatusBarChrome,
-  drawStoveCounterChrome,
+  drawOpenTrayItem,
+  drawSauceStationDynamic,
   drawText,
   drawTextWithShadow,
-  drawTrayShelfChrome,
-  drawTraySlotButton,
-  drawWoodPanel,
+  drawWoodenTag,
   fillRoundRect,
 } from '../krabby-render.js';
 
-let shopConfig = { shopName: '蟹黄堡餐厅', version: 2, tutorialEnabled: true };
+let shopConfig = { shopName: '蟹黄堡餐厅', version: 3, tutorialEnabled: true };
 
 export async function prepareScene() {
   const response = await fetch('detail/assets/shop-config.json');
@@ -99,6 +108,21 @@ export function createScene() {
     let result = null;
     if (id === 'grill') {
       result = tapGrill(gameState);
+    } else if (id === 'griddle') {
+      result = tapGriddle(gameState);
+    } else if (id === 'assembly') {
+      result = tapAssembly(gameState);
+      if (result.ok && result.earned) app.store.saveProgress();
+    } else if (id === 'sauce') {
+      result = tapSauce(gameState);
+    } else if (id === 'drink') {
+      result = tapDrink(gameState);
+    } else if (id === 'window') {
+      result = tapWindow(gameState);
+      if (result.ok) app.store.saveProgress();
+    } else if (id === 'register') {
+      result = tapRegister(gameState);
+      if (result.ok) app.store.saveProgress();
     } else if (id === 'bun_bottom') {
       result = tapBunBottom(gameState);
     } else if (id === 'bun_top') {
@@ -139,7 +163,7 @@ export function createScene() {
         bgCache.render(
           ctx,
           function (bctx) {
-            drawEateryBackground(bctx, bgCache.canvas.width, bgCache.canvas.height, 'detail');
+            bakeEateryBackground(bctx, bgCache.canvas.width, bgCache.canvas.height, 'detail');
           },
           null,
           null
@@ -148,7 +172,7 @@ export function createScene() {
         bgCache.restore(ctx, null);
       }
     } else {
-      drawEateryBackground(ctx, cw, ch, 'detail');
+      bakeEateryBackground(ctx, cw, ch, 'detail');
     }
   }
 
@@ -172,16 +196,14 @@ export function createScene() {
 
     function paintChrome(sctx) {
       if (layout.phase === 'playing') {
-        drawStatusBarChrome(sctx, layout.statusBarRect);
-        drawCustomerWindowChrome(sctx, layout.customerZoneRect);
-        drawParchmentCard(sctx, layout.orderCardRect, true);
-        drawStoveCounterChrome(sctx, layout);
-        drawTrayShelfChrome(sctx, layout.trayZoneRect);
+        bakeStatusPlaques(sctx, layout.statusBarRect);
+        bakeServingWindowStage(sctx, layout);
+        bakeKitchenWorkStage(sctx, layout);
+        bakeBottomTrayLedge(sctx, layout.trayZoneRect);
       } else {
-        drawParchmentCard(sctx, layout.summaryRect, false);
+        bakeParchmentSlip(sctx, layout.summaryRect, false);
         const cr = layout.chefRect;
-        drawWoodPanel(sctx, cr.x, cr.y, cr.w, cr.h, 22, 'stove');
-        fillRoundRect(sctx, cr.x + 8, cr.y + 8, cr.w - 16, cr.h - 16, 16, '#6e3716', '#421d09', 2);
+        bakeWoodPlaque(sctx, cr.x, cr.y, cr.w, cr.h, 22, 'stove');
       }
     }
 
@@ -210,40 +232,27 @@ export function createScene() {
     }
   }
 
-  // ==================== 区域 1：顶部状态条动态内容 ====================
+  // ==================== 区域 1：极薄物理木牌 HUD ====================
   function renderStatusBarDynamic(ctx, font, bar, level) {
-    const padX = 10;
-    const innerH = bar.h - 16;
+    const padX = 8;
+    const innerH = Math.max(32, bar.h - 12);
     const midY = bar.y + bar.h / 2;
-
-    // 左：立体小闹钟 + 倒计时/教学标签
     const leftW = Math.floor(bar.w * 0.27);
+    const rightW = Math.floor(bar.w * 0.25);
     const leftX = bar.x + padX;
-    const clockSize = Math.min(34, innerH * 0.86);
+    const midX = leftX + leftW + 11;
+    const midW = bar.w - padX * 2 - leftW - rightW - 22;
+    const rightX = bar.x + bar.w - padX - rightW;
+
+    const clockSize = Math.min(34, innerH * 0.94);
     if (artAtlas) {
       artAtlas.drawRegion(ctx, 'icon:clock', leftX + 2, midY - clockSize / 2, clockSize, clockSize * (104 / 96));
     }
     const timeText = level.isTutorial ? '教学∞' : Math.ceil(gameState.timeLeft || 0) + 's';
     const timeColor = !level.isTutorial && gameState.timeLeft <= 15 ? '#fca5a5' : '#fff8e1';
-    drawTextWithShadow(
-      ctx,
-      font,
-      timeText,
-      leftX + clockSize + 6,
-      midY,
-      Math.min(20, innerH * 0.48),
-      timeColor,
-      '#2a0f04',
-      'left',
-      leftW - clockSize - 10,
-      1.5
-    );
+    drawTextWithShadow(ctx, font, timeText, leftX + clockSize + 6, midY, Math.min(19, innerH * 0.5), timeColor, '#2a0f04', 'left', leftW - clockSize - 12, 1.5);
 
-    // 中：立体绿点赞 + 玻璃光泽进度条 + 3 颗浮雕金星 + 金币
-    const rightW = Math.floor(bar.w * 0.25);
-    const midX = leftX + leftW + 8;
-    const midW = bar.w - padX * 2 - leftW - rightW - 16;
-    const thumbSize = Math.min(32, innerH * 0.82);
+    const thumbSize = Math.min(32, innerH * 0.9);
     if (artAtlas) {
       artAtlas.drawRegion(ctx, 'icon:thumb', midX + 2, midY - thumbSize / 2, thumbSize, thumbSize * (104 / 96));
     }
@@ -258,17 +267,16 @@ export function createScene() {
         ? 1
         : 0;
     const trackX = midX + thumbSize + 6;
-    const coinAreaW = Math.min(62, midW * 0.34);
-    const trackW = Math.max(36, midW - thumbSize - coinAreaW - 12);
-    const trackH = Math.max(10, innerH * 0.3);
+    const coinAreaW = Math.min(58, midW * 0.34);
+    const trackW = Math.max(32, midW - thumbSize - coinAreaW - 14);
+    const trackH = Math.max(9, innerH * 0.28);
     const trackY = midY - trackH / 2 - 5;
     fillRoundRect(ctx, trackX, trackY, trackW, trackH, 5, '#2b1206', '#7c441e', 1.2);
     if (progressRatio > 0) {
-      const fw = Math.max(10, trackW * progressRatio);
+      const fw = Math.max(8, trackW * progressRatio);
       fillRoundRect(ctx, trackX + 1, trackY + 1, fw - 2, trackH - 2, 4, '#2fb344');
-      fillRoundRect(ctx, trackX + 2, trackY + 2, Math.max(4, fw - 4), Math.max(2, trackH * 0.34), 2, 'rgba(220, 252, 231, 0.55)');
     }
-    const starSize = Math.min(19, innerH * 0.46);
+    const starSize = Math.min(18, innerH * 0.46);
     for (let s = 0; s < 3; s++) {
       const sx = trackX + (trackW * (s + 0.5)) / 3;
       const sy = midY + innerH * 0.22;
@@ -276,39 +284,25 @@ export function createScene() {
         artAtlas.drawRegion(ctx, s < starsLit ? 'icon:star_on' : 'icon:star_off', sx - starSize / 2, sy - starSize / 2, starSize, starSize);
       }
     }
-    drawTextWithShadow(
-      ctx,
-      font,
-      gameState.coins + '金',
-      midX + midW - 6,
-      midY,
-      Math.min(20, innerH * 0.46),
-      '#fde047',
-      '#2c1205',
-      'right',
-      coinAreaW,
-      1.5
-    );
+    drawTextWithShadow(ctx, font, gameState.coins + '金', midX + midW - 10, midY, Math.min(19, innerH * 0.48), '#fde047', '#2c1205', 'right', coinAreaW, 1.5);
 
-    // 右：顾客队列
-    const rightX = bar.x + bar.w - padX - rightW;
     drawTextWithShadow(
       ctx,
       font,
       '顾客 ' + Math.min(level.orderCount, gameState.servedCount + 1) + '/' + level.orderCount,
       rightX + rightW / 2,
       midY,
-      Math.min(19, innerH * 0.44),
+      Math.min(18, innerH * 0.46),
       '#fef3c7',
       '#2c1205',
       'center',
-      rightW - 10,
+      rightW - 12,
       1.5
     );
   }
 
-  // ==================== 区域 2：顾客与羊皮纸竖排订单卡动态内容 ====================
-  function renderCustomerZoneDynamic(ctx, font, layout, order, level) {
+  // ==================== 区域 2：出餐窗口（顾客 + 窗口递餐口 + 挂窗羊皮纸单 + 收银机） ====================
+  function renderWindowZoneDynamic(ctx, font, layout, order, level, burgerReady) {
     if (!order) return;
 
     const moodRatio =
@@ -316,195 +310,161 @@ export function createScene() {
         ? order.patience / order.maxPatience
         : 1;
 
-    // 左侧当前顾客（更大、贴近柜台前沿站位，与参考图 NPC 站位比例一致）
+    // 1. 窗外立体顾客（倚靠窗口，更大更饱满）
     const cr = layout.customerRect;
     const custCx = cr.x + cr.w / 2;
-    const tagH = Math.min(30, Math.max(24, cr.h * 0.12));
-    const custR = Math.min(cr.w * 0.45, (cr.h - tagH) * 0.49, 92);
-    const custCy = cr.y + cr.h - tagH - custR * 0.82;
+    const tagH = Math.min(24, Math.max(18, cr.h * 0.13));
+    const custR = Math.min(cr.w * 0.48, (cr.h - tagH) * 0.56, 92);
+    const custCy = cr.y + cr.h - tagH - custR * 0.68;
     drawCustomerAvatar(ctx, custCx, custCy, custR, order.customerKind, moodRatio, animTime, artAtlas);
+    drawWoodenTag(ctx, font, order.customerName, custCx, cr.y + cr.h - tagH * 0.5, Math.min(cr.w - 6, 112), tagH, '#fdf3dc', '#783b16', '#4a200a');
 
-    // 精致雕木羊皮顾客铭牌（贴于柜台前）
-    const tagW = Math.min(cr.w - 8, 132);
-    const tagX = custCx - tagW / 2;
-    const tagY = cr.y + cr.h - tagH - 2;
-    fillRoundRect(ctx, tagX, tagY + 2, tagW, tagH, tagH / 2, 'rgba(42, 16, 4, 0.36)');
-    fillRoundRect(ctx, tagX, tagY, tagW, tagH, tagH / 2, '#fdf3dc', '#783b16', 2.4);
-    fillRoundRect(ctx, tagX + 4, tagY + 2, tagW - 8, tagH * 0.32, tagH * 0.2, 'rgba(255, 255, 250, 0.72)');
-    drawText(ctx, font, order.customerName, custCx, tagY + tagH / 2 + 0.5, Math.min(20, tagH * 0.66), '#4a200a', 'center', tagW - 12);
+    // 2. 出餐窗口递餐台（windowRect）
+    const wr = layout.windowRect;
+    const winCx = wr.x + wr.w * 0.5;
+    if (burgerReady) {
+      drawGuideGlow(ctx, wr, animTime);
+      drawBurgerStack(ctx, winCx, wr.y + wr.h * 0.58, Math.min(wr.w * 0.46, 74), gameState.plate, 0.85, artAtlas);
+    } else if (gameState.windowFlash > 0) {
+      ctx.save();
+      ctx.globalAlpha = gameState.windowFlash * 0.45;
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.ellipse(winCx, wr.y + wr.h * 0.5, wr.w * 0.42, wr.h * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    const winLabel = burgerReady ? '点此递餐!' : '出餐窗口';
+    drawWoodenTag(ctx, font, winLabel, winCx, wr.y + wr.h - 11, wr.w - 6, 20, burgerReady ? '#1e8a42' : '#6c3818', burgerReady ? '#fde047' : '#ecc278', '#fffbeb');
 
-    // 右侧羊皮纸竖排订单卡内容
+    // 3. 挂在窗口木框上的羊皮纸订单卡（去内部矩形行框！直接呈现大号青花圆碟配料厚涂图）
     const oc = layout.orderCardRect;
-    const headH = Math.max(30, Math.min(38, oc.h * 0.17));
-    const priceW = Math.min(68, oc.w * 0.3);
+    const headH = Math.max(26, Math.min(34, oc.h * 0.14));
+    const priceW = Math.min(58, oc.w * 0.34);
 
-    // 顶部暖金装饰横带
-    fillRoundRect(ctx, oc.x + 8, oc.y + 7, oc.w - 16, headH - 4, 11, '#f3d9a4', '#c28538', 1.4);
-    drawText(
-      ctx,
-      font,
-      order.title,
-      oc.x + 16,
-      oc.y + 7 + (headH - 4) / 2,
-      Math.min(20, oc.w * 0.088),
-      '#54240b',
-      'left',
-      oc.w - priceW - 30
-    );
-    fillRoundRect(ctx, oc.x + oc.w - priceW - 12, oc.y + 10, priceW, headH - 10, 10, '#facc15', '#92400e', 1.8);
-    fillRoundRect(ctx, oc.x + oc.w - priceW - 9, oc.y + 12, priceW - 6, 5, 3, 'rgba(255, 253, 232, 0.55)');
-    drawText(
-      ctx,
-      font,
-      '+' + order.price + '金',
-      oc.x + oc.w - priceW / 2 - 12,
-      oc.y + 10 + (headH - 10) / 2,
-      Math.min(15, (headH - 10) * 0.65),
-      '#6b2d0a',
-      'center',
-      priceW - 8
-    );
+    drawText(ctx, font, order.title, oc.x + 12, oc.y + 14 + headH * 0.35, Math.min(17, oc.w * 0.088), '#54240b', 'left', oc.w - priceW - 18);
+    fillRoundRect(ctx, oc.x + oc.w - priceW - 8, oc.y + 12, priceW, headH - 8, 9, '#facc15', '#92400e', 1.6);
+    drawText(ctx, font, '+' + order.price + '金', oc.x + oc.w - priceW / 2 - 8, oc.y + 12 + (headH - 8) / 2, Math.min(13, (headH - 8) * 0.65), '#6b2d0a', 'center', priceW - 6);
 
-    // 右侧立体玻璃管竖向耐心条（呼应 ui-ref.jpg 订单卡右侧竖条！）
-    const barW = 13;
-    const barX = oc.x + oc.w - barW - 10;
-    const barY = oc.y + headH + 9;
-    const barH = Math.max(40, oc.h - headH - 20);
-    fillRoundRect(ctx, barX, barY, barW, barH, 6.5, '#5c3a21', '#3b1e0c', 1.5);
+    // 竖向分段宝石耐心珠列（打破 37.5% 竖向长直线，更有实体工艺感！）
+    const barW = 11;
+    const barX = oc.x + oc.w - barW - 8;
+    const barY = oc.y + headH + 14;
+    const barH = Math.max(36, oc.h - headH - 24);
     const fillRatio = level.isTutorial ? 1 : Math.max(0.08, moodRatio);
-    const fillH = Math.max(10, (barH - 4) * fillRatio);
     const barColor = level.isTutorial ? '#2fb344' : moodRatio > 0.5 ? '#2fb344' : moodRatio > 0.25 ? '#f59e0b' : '#dc2626';
-    fillRoundRect(ctx, barX + 2, barY + barH - 2 - fillH, barW - 4, fillH, 4.5, barColor);
-    // 玻璃管高光竖条
-    fillRoundRect(ctx, barX + 3, barY + barH - 1 - fillH, 2.5, Math.max(4, fillH - 2), 1.5, 'rgba(255, 255, 255, 0.45)');
+    const beads = 8;
+    const beadGap = 4;
+    const beadH = Math.max(6, (barH - beadGap * (beads - 1)) / beads);
+    const litBeads = Math.max(1, Math.round(beads * fillRatio));
+    for (let b = 0; b < beads; b++) {
+      const by = barY + (beads - 1 - b) * (beadH + beadGap);
+      const isLit = b < litBeads;
+      fillRoundRect(ctx, barX, by, barW, beadH, barW / 2, isLit ? barColor : '#5c3a21', '#3b1e0c', 1.2);
+      if (isLit) {
+        fillRoundRect(ctx, barX + 2.5, by + 2, 2.5, Math.max(2, beadH * 0.45), 1.5, '#ffffff', null, 0, 0.55);
+      }
+    }
 
-    // 竖排圆碟美食图标 + 清晰标签 + 完成徽章（视觉重心转向饱满圆盘厚涂图标！）
     const listX = oc.x + 10;
-    const listW = barX - listX - 8;
-    const listY = oc.y + headH + 8;
-    const listH = oc.h - headH - 16;
+    const listW = barX - listX - 6;
+    const listY = oc.y + headH + 12;
+    const listH = oc.h - headH - 20;
     const req = order.required;
-    const itemGap = 5;
-    const rowH = Math.max(26, (listH - itemGap * (req.length - 1)) / req.length);
+    const rowH = Math.max(24, listH / req.length);
 
     for (let i = 0; i < req.length; i++) {
       const id = req[i];
       const info = INGREDIENTS[id];
       const done = gameState.plate.indexOf(id) !== -1;
-      const ry = listY + i * (rowH + itemGap);
+      const ry = listY + i * rowH;
 
-      fillRoundRect(
-        ctx,
-        listX,
-        ry,
-        listW,
-        rowH,
-        12,
-        done ? '#e3f7e8' : 'rgba(255, 249, 232, 0.84)',
-        done ? '#228b3b' : '#d29c57',
-        done ? 2 : 1.5
-      );
+      // 柔和圆角浅绿完成底色（无生硬网格线框）
+      if (done) {
+        fillRoundRect(ctx, listX, ry + 2, listW, rowH - 4, 12, '#dcfce7', '#22a346', 1.4, 0.85);
+      }
 
-      // 放大的立体青花圆碟配料厚涂图（呼应参考图饱满圆碟食物图标）
-      const medSize = Math.min(rowH * 0.94, 56);
-      drawIngredientGlyph(ctx, id, listX + medSize * 0.66 + 4, ry + rowH / 2, medSize * 0.86, artAtlas);
-
+      const medSize = Math.min(rowH * 0.92, 46);
+      drawIngredientGlyph(ctx, id, listX + medSize * 0.62, ry + rowH / 2, medSize * 0.82, artAtlas);
       drawText(
         ctx,
         font,
         (i + 1) + '.' + info.short,
-        listX + medSize * 1.32 + 8,
+        listX + medSize * 1.22 + 4,
         ry + rowH / 2,
-        Math.min(18, rowH * 0.44),
+        Math.min(16, rowH * 0.42),
         done ? '#166534' : '#4f240c',
         'left',
-        listW - medSize * 1.42 - 28
+        listW - medSize * 1.3 - 18
       );
 
       if (done) {
-        const ckR = Math.min(11, rowH * 0.28);
-        const ckX = listX + listW - ckR - 7;
+        const ckR = Math.min(9, rowH * 0.25);
+        const ckX = listX + listW - ckR - 4;
         const ckY = ry + rowH / 2;
         ctx.fillStyle = '#22a346';
         ctx.beginPath();
         ctx.arc(ckX, ckY, ckR, 0, Math.PI * 2);
         ctx.fill();
-        drawText(ctx, font, '✓', ckX, ckY + 0.5, ckR * 1.4, '#ffffff', 'center', ckR * 2);
+        drawText(ctx, font, '✓', ckX, ckY + 0.5, ckR * 1.35, '#ffffff', 'center', ckR * 2);
       }
     }
-  }
 
-  // ==================== 区域 3：灶台操作区动态内容 ====================
-  function renderPlateDynamic(ctx, font, r) {
-    // 顶部砧板标牌文字
-    drawText(ctx, font, '汉堡餐盘', r.x + r.w / 2, r.y + 16, 16, '#fef3c7', 'center', r.w - 18);
-
-    const burgerW = Math.min(r.w * 0.78, r.h * 0.56, 152);
-    // 与木圆砧板（r.y + r.h * 0.67）完美同心对齐！
-    const baseY = r.y + r.h * 0.67;
-    drawBurgerStack(ctx, r.x + r.w / 2, baseY, burgerW, gameState.plate, 1, artAtlas);
-
-    if (gameState.plate.length === 0 && !gameState.lastServedPop) {
-      const pw = Math.min(r.w - 12, 120);
-      fillRoundRect(ctx, r.x + (r.w - pw) / 2, r.y + r.h - 30, pw, 26, 13, 'rgba(94, 48, 20, 0.84)', '#f2c87e', 1.4);
-      drawText(ctx, font, '先点底面包', r.x + r.w / 2, r.y + r.h - 17, 16, '#fff8e1', 'center', pw - 8);
-    }
-
-    if (gameState.lastServedPop) {
-      const t = 1 - gameState.lastServedPop.timer / 1.1;
-      const py = r.y + r.h * 0.4 - t * 44;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, gameState.lastServedPop.timer * 1.4));
-      drawTextWithShadow(ctx, font, gameState.lastServedPop.text, r.x + r.w / 2, py, 28, '#fef08a', '#7c2d12', 'center', r.w - 10, 2.5);
-      ctx.restore();
+    // 4. 窗口旁收银机（registerRect）
+    drawCashRegisterDynamic(ctx, font, layout.registerRect, gameState.register, burgerReady, animTime, artAtlas);
+    if (gameState.register.pendingTip > 0) {
+      drawGuideGlow(ctx, layout.registerRect, animTime);
     }
   }
 
-  function renderStoveZoneDynamic(ctx, font, layout, guide, guideAction) {
-    // 顶部雕木匾额引导条
+  // ==================== 区域 3：中部工作带（主厨海绵宝宝 + 四工位单向产线） ====================
+  function renderWorkZoneDynamic(ctx, font, layout, guide, guideAction, burgerReady) {
+    // 顶部波浪木质卷轴飘带指引条（大拱弧 + 顶中黄铜圆铃徽 + 两端圆钉，零机械长直线！）
     const banner = layout.guideBannerRect;
-    const hasUrgentFeedback = gameState.feedback && gameState.feedback.timer > 0 && gameState.feedback.kind === 'error';
-    const bannerText = hasUrgentFeedback
+    const hasUrgent = gameState.feedback && gameState.feedback.timer > 0 && gameState.feedback.kind === 'error';
+    const bannerText = hasUrgent
       ? gameState.feedback.text
       : guide
       ? guide.hint
       : gameState.feedback
       ? gameState.feedback.text
       : shopConfig.shopName;
-    const bannerFill = hasUrgentFeedback ? '#991b1b' : guide ? '#6b2514' : '#4f1e0e';
-    const bannerStroke = hasUrgentFeedback ? '#fca5a5' : guide ? '#facc15' : '#d99a4e';
-    fillRoundRect(ctx, banner.x, banner.y + 2, banner.w, banner.h, 12, 'rgba(34, 10, 2, 0.36)');
-    fillRoundRect(ctx, banner.x, banner.y, banner.w, banner.h, 12, bannerFill, bannerStroke, 2.2);
-    fillRoundRect(ctx, banner.x + 5, banner.y + 3, banner.w - 10, 5, 3, 'rgba(255, 226, 172, 0.2)');
-    drawTextWithShadow(
-      ctx,
-      font,
-      bannerText,
-      banner.x + banner.w / 2,
-      banner.y + banner.h / 2 + 0.5,
-      Math.min(20, banner.h * 0.52),
-      '#fffbeb',
-      '#2a0d04',
-      'center',
-      banner.w - 18,
-      1.5
-    );
+    const pillW = Math.min(banner.w * 0.86, Math.max(224, bannerText.length * 17 + 36));
+    const pillX = banner.x + (banner.w - pillW) / 2;
+    const pillH = banner.h - 2;
+    const arch = 14;
+    const midX = banner.x + banner.w / 2;
+    ctx.fillStyle = hasUrgent ? '#991b1b' : '#6b2814';
+    ctx.strokeStyle = hasUrgent ? '#fca5a5' : '#f6cb64';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(pillX + 16, banner.y + 6);
+    ctx.bezierCurveTo(pillX + pillW * 0.3, banner.y - arch, pillX + pillW * 0.7, banner.y + arch * 0.35, pillX + pillW - 16, banner.y + 6);
+    ctx.quadraticCurveTo(pillX + pillW + 4, banner.y + pillH * 0.5, pillX + pillW - 16, banner.y + pillH - 2);
+    ctx.bezierCurveTo(pillX + pillW * 0.7, banner.y + pillH + arch * 0.85, pillX + pillW * 0.3, banner.y + pillH - arch * 0.25, pillX + 16, banner.y + pillH - 2);
+    ctx.quadraticCurveTo(pillX - 4, banner.y + pillH * 0.5, pillX + 16, banner.y + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 顶/底中轴小铜铃圆徽与两端铆钉（彻底打断底缘 26.3% 直线段 -> 0 长直边！）
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#5c280c';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(midX, banner.y - 2, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(midX, banner.y + pillH + 2, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(pillX + 12, banner.y + pillH * 0.5, 3, 0, Math.PI * 2);
+    ctx.arc(pillX + pillW - 12, banner.y + pillH * 0.5, 3, 0, Math.PI * 2);
+    ctx.fill();
+    drawTextWithShadow(ctx, font, bannerText, midX, banner.y + pillH / 2 + 1, Math.min(16, banner.h * 0.48), '#fffbeb', '#2a0d04', 'center', pillW - 30, 1.4);
 
-    // 左：铸铁煎锅动态内容（生熟肉饼 + 热气 + 火候条）
-    const gr = layout.grillRect;
-    const hasDouble = gameState.unlockedEquipment.indexOf('double_grill') !== -1;
-    drawSkilletContents(ctx, font, gr, gameState.grill, hasDouble, animTime, artAtlas);
-    if (flashBtnId === 'grill' && flashTimer > 0) {
-      fillRoundRect(ctx, gr.x + 4, gr.y + 4, gr.w - 8, gr.h - 8, 16, 'rgba(255, 240, 190, 0.16)');
-    }
-    if (guideAction === 'grill') {
-      drawGuideGlow(ctx, gr, animTime);
-    }
-
-    // 中：木砧板青花盘 + 叠层厚涂蟹黄堡
-    renderPlateDynamic(ctx, font, layout.plateRect);
-
-    // 右：厚涂海绵宝宝主厨（在暖胡桃木壁龛前常驻可见，无丑白框）
+    // 主厨海绵宝宝站立于组装台正后方（无框、自然融入后厨！）
     const chefMood =
       gameState.chefMoodTimer > 0
         ? gameState.chefMood
@@ -512,12 +472,53 @@ export function createScene() {
         ? 'cooking'
         : 'idle';
     drawChefSpongeBob(ctx, layout.chefRect, animTime, chefMood, font, artAtlas);
+
+    // 工位 1：烤肉饼架 grill
+    const hasDouble = gameState.unlockedEquipment.indexOf('double_grill') !== -1;
+    drawGrillDynamic(ctx, font, layout.grillRect, gameState.grill, hasDouble, animTime, artAtlas);
+    if (guideAction === 'grill') {
+      drawGuideGlow(ctx, layout.grillRect, animTime);
+    }
+
+    // 工位 2：煎蛋与面包胚铁板 griddle
+    drawGriddleDynamic(ctx, font, layout.griddleRect, gameState.griddle, animTime);
+
+    // 工位 3：组装操作台 assembly（青花瓷盘 + 实时厚涂叠层汉堡）
+    const ar = layout.assemblyRect;
+    drawWoodenTag(ctx, font, '组装操作台', ar.x + ar.w / 2, ar.y + 10, ar.w - 4, 20, '#5a2810', '#e6b870', '#fef3c7');
+    const burgerW = Math.min(ar.w * 0.78, ar.h * 0.52, 128);
+    const baseY = ar.y + ar.h * 0.62;
+    drawBurgerStack(ctx, ar.x + ar.w / 2, baseY, burgerW, gameState.plate, 1, artAtlas);
+    if (gameState.plate.length === 0 && !gameState.lastServedPop) {
+      drawWoodenTag(ctx, font, '先点底面包', ar.x + ar.w / 2, ar.y + ar.h - 11, ar.w - 4, 20, '#5e3014', '#f2c87e', '#fff8e1');
+    } else if (burgerReady) {
+      drawWoodenTag(ctx, font, '已做好!可递餐', ar.x + ar.w / 2, ar.y + ar.h - 11, ar.w - 2, 20, '#1e8a42', '#fde047', '#fffbeb');
+    }
+
+    if (gameState.lastServedPop) {
+      const t = 1 - gameState.lastServedPop.timer / 1.1;
+      const py = ar.y + ar.h * 0.36 - t * 44;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, gameState.lastServedPop.timer * 1.4));
+      drawTextWithShadow(ctx, font, gameState.lastServedPop.text, ar.x + ar.w / 2, py, 26, '#fef08a', '#7c2d12', 'center', ar.w + 30, 2.2);
+      ctx.restore();
+    }
+
+    // 工位 4：酱汁小台 sauce
+    const sauceUnlocked = gameState.unlockedToppings.indexOf('sauce') !== -1;
+    const sauceNeeded = Boolean(
+      gameState.currentOrder &&
+        gameState.currentOrder.toppings.indexOf('sauce') !== -1 &&
+        gameState.plate.indexOf('sauce') === -1
+    );
+    drawSauceStationDynamic(ctx, font, layout.sauceRect, sauceUnlocked, sauceNeeded);
+    if (guideAction === 'topping:sauce') {
+      drawGuideGlow(ctx, layout.sauceRect, animTime);
+    }
   }
 
-  // ==================== 区域 4：底部食材托盘动态器皿按钮 ====================
-  function renderTrayZoneDynamic(ctx, font, layout, guideAction) {
-    const burgerReady = isBurgerComplete(gameState);
-
+  // ==================== 区域 4：底部自由器皿与自动饮料机带 ====================
+  function renderTrayZoneDynamic(ctx, font, layout, guideAction, burgerReady) {
     for (let i = 0; i < layout.trayButtons.length; i++) {
       const btn = layout.trayButtons[i];
       const pressed = flashBtnId === btn.id && flashTimer > 0;
@@ -529,21 +530,23 @@ export function createScene() {
             gameState.currentOrder.toppings.indexOf(btn.toppingId) !== -1 &&
             gameState.plate.indexOf(btn.toppingId) === -1
         );
-        drawTraySlotButton(
+        drawOpenTrayItem(ctx, font, btn, { pressed: pressed, unlocked: unlocked, needed: needed, label: info.short }, artAtlas);
+      } else if (btn.id === 'drink') {
+        drawOpenTrayItem(
           ctx,
           font,
           btn,
-          { pressed: pressed, unlocked: unlocked, needed: needed, label: info.short },
+          {
+            pressed: pressed,
+            unlocked: true,
+            drinkReady: gameState.drink && gameState.drink.status === 'ready',
+            drinkFlavor: gameState.drink && gameState.drink.flavor,
+            label: '可乐/雪碧',
+          },
           artAtlas
         );
       } else {
-        drawTraySlotButton(
-          ctx,
-          font,
-          btn,
-          { pressed: pressed, unlocked: true, burgerReady: burgerReady, label: btn.label },
-          artAtlas
-        );
+        drawOpenTrayItem(ctx, font, btn, { pressed: pressed, unlocked: true, burgerReady: burgerReady, label: btn.label }, artAtlas);
       }
 
       if (guideAction === btn.id) {
@@ -556,25 +559,25 @@ export function createScene() {
     const level = getCurrentLevel(gameState);
     const guide = level.isTutorial ? getNextGuidedAction(gameState) : null;
     const guideAction = guide ? guide.action : null;
+    const burgerReady = isBurgerComplete(gameState);
 
     renderStatusBarDynamic(ctx, font, layout.statusBarRect, level);
-    renderCustomerZoneDynamic(ctx, font, layout, gameState.currentOrder, level);
-    renderStoveZoneDynamic(ctx, font, layout, guide, guideAction);
-    renderTrayZoneDynamic(ctx, font, layout, guideAction);
+    renderWindowZoneDynamic(ctx, font, layout, gameState.currentOrder, level, burgerReady);
+    renderWorkZoneDynamic(ctx, font, layout, guide, guideAction, burgerReady);
+    renderTrayZoneDynamic(ctx, font, layout, guideAction, burgerReady);
   }
 
-  // ==================== 通关/失败结算画面（保持主厨常驻可见、暖木厚涂统一） ====================
+  // ==================== 通关/失败结算画面（主厨常驻可见） ====================
   function renderLevelClear(ctx, font, layout) {
     const level = getCurrentLevel(gameState);
     const s = layout.summaryRect;
-
     const headline =
       layout.phase === 'all_clear'
         ? '蟹黄堡大满贯通关！'
         : level.isTutorial
         ? '教学关顺利通关！'
         : level.shortName + ' 过关！';
-    drawTextWithShadow(ctx, font, headline, s.x + s.w / 2, s.y + s.h * 0.2, Math.min(28, s.w * 0.095), '#7c2d12', 'rgba(255, 240, 200, 0.7)', 'center', s.w - 22, 1.5);
+    drawTextWithShadow(ctx, font, headline, s.x + s.w / 2, s.y + s.h * 0.2, Math.min(26, s.w * 0.092), '#7c2d12', '#fff0c8', 'center', s.w - 22, 1.5);
 
     const starY = s.y + s.h * 0.43;
     const starSize = Math.min(40, s.h * 0.24);
@@ -587,11 +590,10 @@ export function createScene() {
     drawText(ctx, font, '本关赚了 +' + gameState.levelCoins + ' 金币', s.x + s.w / 2, s.y + s.h * 0.67, Math.min(22, s.w * 0.072), '#6b2c0c', 'center', s.w - 20);
     drawText(ctx, font, '总金币 ' + gameState.coins + ' · 出餐 ' + gameState.totalServed + ' 单', s.x + s.w / 2, s.y + s.h * 0.85, Math.min(18, s.w * 0.062), '#9a4a16', 'center', s.w - 20);
 
-    // 右侧厚涂主厨海绵宝宝庆祝区
     drawChefSpongeBob(ctx, layout.chefRect, animTime, 'happy', font, artAtlas);
 
     const st = layout.shopTitleRect;
-    fillRoundRect(ctx, st.x, st.y, st.w, st.h, 12, 'rgba(72, 26, 10, 0.85)', '#d99a4e', 1.6);
+    fillRoundRect(ctx, st.x, st.y, st.w, st.h, 14, '#481a0a', '#d99a4e', 1.6, 0.88);
     drawText(ctx, font, '店面升级（可用金币解锁更多配料）', st.x + st.w / 2, st.y + st.h / 2, 20, '#fef08a', 'center', st.w - 16);
 
     for (let i = 0; i < layout.upgradeButtons.length; i++) {
@@ -604,7 +606,7 @@ export function createScene() {
 
       const bg = unlocked ? '#dcfce7' : canBuy ? '#fdf2d4' : '#4a3529';
       const border = unlocked ? '#16a34a' : canBuy ? '#d97706' : '#8a6b56';
-      fillRoundRect(ctx, btn.x + pad, btn.y + pad + 3, btn.w - pad * 2, btn.h - pad * 2, 18, 'rgba(32, 10, 2, 0.34)');
+      fillRoundRect(ctx, btn.x + pad, btn.y + pad + 3, btn.w - pad * 2, btn.h - pad * 2, 18, '#200a02', null, 0, 0.34);
       fillRoundRect(ctx, btn.x + pad, btn.y + pad, btn.w - pad * 2, btn.h - pad * 2, 18, bg, border, 3);
 
       drawText(ctx, font, u.label, btn.x + btn.w / 2, btn.y + btn.h * 0.28, 22, unlocked ? '#166534' : canBuy ? '#6b2c0c' : '#efe3d6', 'center', btn.w - 16);
@@ -617,19 +619,7 @@ export function createScene() {
     const restartBtn = layout.restartBtn;
     fillRoundRect(ctx, nextBtn.x, nextBtn.y + 4, nextBtn.w, nextBtn.h, 20, '#14532d');
     fillRoundRect(ctx, nextBtn.x, nextBtn.y, nextBtn.w, nextBtn.h, 20, '#1e9e42', '#bbf7d0', 3);
-    drawTextWithShadow(
-      ctx,
-      font,
-      layout.phase === 'all_clear' ? '再玩一轮' : '继续下一关',
-      nextBtn.x + nextBtn.w / 2,
-      nextBtn.y + nextBtn.h / 2,
-      26,
-      '#ffffff',
-      '#14532d',
-      'center',
-      nextBtn.w - 16,
-      2
-    );
+    drawTextWithShadow(ctx, font, layout.phase === 'all_clear' ? '再玩一轮' : '继续下一关', nextBtn.x + nextBtn.w / 2, nextBtn.y + nextBtn.h / 2, 26, '#ffffff', '#14532d', 'center', nextBtn.w - 16, 2);
 
     fillRoundRect(ctx, restartBtn.x, restartBtn.y + 4, restartBtn.w, restartBtn.h, 20, '#5c2408');
     fillRoundRect(ctx, restartBtn.x, restartBtn.y, restartBtn.w, restartBtn.h, 20, '#b85c19', '#fde68a', 3);

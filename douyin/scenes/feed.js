@@ -1,23 +1,22 @@
 // Feed 推荐流首屏场景（与 scenes/detail.js 严格拆分）。
 // 遵循 container.md 规范：
 //   - 仅支持独立单击（禁止双击、连击、滑动、拖动、长按）
-//   - 与详情页统一暖木樱花手绘厚涂质感：一眼看懂「海绵宝宝主厨的蟹黄堡餐厅」
+//   - 与详情页统一暖木樱花手绘厚涂完整场景风格：一眼看懂「海绵宝宝主厨的蟹黄堡餐厅」
 //   - 所有可点热区 ≥ 88×88 且落在安全区 app.box 内，不遮挡宿主右侧互动列与底部平台主按钮
-//   - 不自建「进入详情」按钮、无业务弹窗/Toast，点击状态即时画在画面内
+//   - 零 ctx.clip()、零 shadowBlur、每帧零新建渐变
 
 import { FEED_DEMO_RECIPE, gameState, tapFeedBuild, tickGame } from '../krabby-core.js';
 import { computeFeedLayout, hitRect } from '../krabby-layout.js';
 import {
+  bakeEateryBackground,
+  bakeParchmentSlip,
+  bakeWoodPlaque,
   createArtAtlas,
   drawBurgerStack,
   drawChefSpongeBob,
   drawCustomerAvatar,
-  drawCustomerWindowChrome,
-  drawEateryBackground,
-  drawParchmentCard,
   drawText,
   drawTextWithShadow,
-  drawWoodPanel,
   fillRoundRect,
 } from '../krabby-render.js';
 
@@ -61,7 +60,7 @@ export function createScene() {
         bgCache.render(
           ctx,
           function (bctx) {
-            drawEateryBackground(bctx, bgCache.canvas.width, bgCache.canvas.height, 'feed');
+            bakeEateryBackground(bctx, bgCache.canvas.width, bgCache.canvas.height, 'feed');
           },
           null,
           null
@@ -70,7 +69,7 @@ export function createScene() {
         bgCache.restore(ctx, null);
       }
     } else {
-      drawEateryBackground(ctx, cw, ch, 'feed');
+      bakeEateryBackground(ctx, cw, ch, 'feed');
     }
   }
 
@@ -91,27 +90,21 @@ export function createScene() {
     function paintChrome(sctx) {
       const header = layout.header;
       const stage = layout.stage;
-      drawWoodPanel(sctx, header.x, header.y, header.w, header.h, 22, 'ribbon');
-      drawWoodPanel(sctx, stage.x, stage.y, stage.w, stage.h, 24, 'stove');
+      bakeWoodPlaque(sctx, header.x, header.y, header.w, header.h, 24, 'ribbon');
 
-      const topH = Math.floor(stage.h * 0.38);
-      const winRect = { x: stage.x + 10, y: stage.y + 10, w: stage.w - 20, h: topH };
-      drawCustomerWindowChrome(sctx, winRect);
+      // 连续木质吧台（下半，无大框套小框）
+      const topH = Math.floor(stage.h * 0.42);
+      const deckY = stage.y + topH;
+      const deckH = stage.h - topH;
+      bakeWoodPlaque(sctx, stage.x, deckY, stage.w, deckH, 24, 'stove');
 
-      const custR = Math.min(44, stage.w * 0.11, topH * 0.36);
-      const custX = stage.x + 28 + custR;
-      const bubbleX = custX + custR + 14;
-      const bubbleW = Math.max(120, stage.x + stage.w - bubbleX - 24);
-      const bubbleH = Math.max(56, topH * 0.56);
-      const bubbleY = stage.y + 10 + (topH - 18 - bubbleH) / 2;
-      drawParchmentCard(sctx, { x: bubbleX, y: bubbleY, w: bubbleW, h: bubbleH }, true);
-
-      // 右侧海绵宝宝暖胡桃木壁龛
-      const deckY = stage.y + 12 + topH + 8;
-      const deckH = stage.y + stage.h - deckY - 38;
-      const chefW = Math.min(170, Math.max(114, Math.floor((stage.w - 34) * 0.38)));
-      const chefX = stage.x + stage.w - 14 - chefW;
-      fillRoundRect(sctx, chefX, deckY, chefW, Math.max(110, deckH), 16, '#6e3716', '#421d09', 2.4);
+      const custR = Math.min(48, stage.w * 0.12, topH * 0.38);
+      const custX = stage.x + 24 + custR;
+      const bubbleX = custX + custR + 12;
+      const bubbleW = Math.max(120, stage.x + stage.w - bubbleX - 16);
+      const bubbleH = Math.max(58, topH * 0.56);
+      const bubbleY = stage.y + (topH - bubbleH) / 2;
+      bakeParchmentSlip(sctx, { x: bubbleX, y: bubbleY, w: bubbleW, h: bubbleH }, true);
     }
 
     if (stageCache) {
@@ -242,7 +235,6 @@ export function createScene() {
 
       app.applyDesignTransform(ctx);
 
-      // 店招暖木金字
       drawTextWithShadow(ctx, font, '蟹黄堡餐厅', cx, header.y + header.h * 0.38, Math.min(44, header.h * 0.35), '#fff8dc', '#3b1206', 'center', header.w - 28, 2.5);
       drawTextWithShadow(
         ctx,
@@ -259,54 +251,47 @@ export function createScene() {
       );
 
       const pressed = Boolean(press && !press.moved);
-      if (gameState.feedCelebrate > 0) {
-        fillRoundRect(ctx, stage.x + 3, stage.y + 3, stage.w - 6, stage.h - 6, 22, null, '#fde047', 4);
-      }
-
-      // 上半顾客窗景：厚涂派大星 + 羊皮纸气泡字
-      const topH = Math.floor(stage.h * 0.38);
-      const custR = Math.min(44, stage.w * 0.11, topH * 0.36);
-      const custX = stage.x + 28 + custR;
-      const custY = stage.y + 10 + (topH - 18) * 0.56;
+      const topH = Math.floor(stage.h * 0.42);
+      const custR = Math.min(48, stage.w * 0.12, topH * 0.38);
+      const custX = stage.x + 24 + custR;
+      const custY = stage.y + topH * 0.62;
       drawCustomerAvatar(ctx, custX, custY, custR, 'patrick', 1, animTime, artAtlas);
 
-      const bubbleX = custX + custR + 14;
-      const bubbleW = Math.max(120, stage.x + stage.w - bubbleX - 24);
-      const bubbleH = Math.max(56, topH * 0.56);
-      const bubbleY = stage.y + 10 + (topH - 18 - bubbleH) / 2;
+      const bubbleX = custX + custR + 12;
+      const bubbleW = Math.max(120, stage.x + stage.w - bubbleX - 16);
+      const bubbleH = Math.max(58, topH * 0.56);
+      const bubbleY = stage.y + (topH - bubbleH) / 2;
       drawText(
         ctx,
         font,
         gameState.feedStack.length >= FEED_DEMO_RECIPE.length ? '太香啦！再来一个！' : '派大星：要简易蟹黄堡！',
         bubbleX + bubbleW / 2,
-        bubbleY + bubbleH / 2,
-        Math.min(22, bubbleH * 0.36),
+        bubbleY + bubbleH / 2 + 4,
+        Math.min(22, bubbleH * 0.34),
         '#4a200a',
         'center',
         bubbleW - 18
       );
 
-      // 下半木台：青花瓷盘大汉堡 + 厚涂海绵宝宝主厨
-      const deckY = stage.y + 12 + topH + 8;
-      const deckH = stage.y + stage.h - deckY - 38;
-      const chefW = Math.min(170, Math.max(114, Math.floor((stage.w - 34) * 0.38)));
+      const deckY = stage.y + topH + 6;
+      const deckH = stage.h - topH - 42;
+      const chefW = Math.min(182, Math.max(120, Math.floor((stage.w - 28) * 0.40)));
       const chefRect = {
-        x: stage.x + stage.w - 14 - chefW,
+        x: stage.x + stage.w - 10 - chefW,
         y: deckY,
         w: chefW,
         h: Math.max(110, deckH),
       };
       drawChefSpongeBob(ctx, chefRect, animTime, gameState.feedCelebrate > 0 ? 'happy' : 'idle', font, artAtlas);
 
-      const burgerAreaW = chefRect.x - (stage.x + 14) - 10;
-      const burgerCx = stage.x + 14 + burgerAreaW / 2;
+      const burgerAreaW = chefRect.x - (stage.x + 12) - 8;
+      const burgerCx = stage.x + 12 + burgerAreaW / 2;
       const burgerW = Math.min(burgerAreaW * 0.78, deckH * 0.62, 186);
       const burgerBaseY = deckY + deckH * 0.74;
       const popScale = pressed ? 0.96 : 1 + popAnim * 0.08;
       drawBurgerStack(ctx, burgerCx, burgerBaseY, burgerW, gameState.feedStack, popScale, artAtlas);
 
-      // 进度文字条
-      fillRoundRect(ctx, stage.x + 18, stage.y + stage.h - 32, stage.w - 36, 24, 12, 'rgba(66, 26, 8, 0.78)', '#e2a858', 1.4);
+      fillRoundRect(ctx, stage.x + 18, stage.y + stage.h - 32, stage.w - 36, 24, 12, '#421a08', '#e2a858', 1.4, 0.82);
       drawText(
         ctx,
         font,
@@ -319,19 +304,8 @@ export function createScene() {
         stage.w - 48
       );
 
-      // 即时状态提示条
-      fillRoundRect(ctx, messageRect.x, messageRect.y + 3, messageRect.w, messageRect.h, 15, 'rgba(34, 10, 2, 0.36)');
-      fillRoundRect(
-        ctx,
-        messageRect.x,
-        messageRect.y,
-        messageRect.w,
-        messageRect.h,
-        15,
-        gameState.feedCelebrate > 0 ? '#8c3712' : '#5e2310',
-        gameState.feedCelebrate > 0 ? '#fde047' : '#d99a4e',
-        2.4
-      );
+      fillRoundRect(ctx, messageRect.x, messageRect.y + 3, messageRect.w, messageRect.h, 16, '#220a02', null, 0, 0.36);
+      fillRoundRect(ctx, messageRect.x, messageRect.y, messageRect.w, messageRect.h, 16, gameState.feedCelebrate > 0 ? '#8c3712' : '#5e2310', gameState.feedCelebrate > 0 ? '#fde047' : '#d99a4e', 2.4);
       drawTextWithShadow(
         ctx,
         font,
@@ -346,21 +320,9 @@ export function createScene() {
         1.5
       );
 
-      // 次级试玩单击按钮（立体暖漆金边风格，弱于平台侧主按钮）
       const pad = pressed ? 3 : 0;
-      fillRoundRect(ctx, buildBtn.x + pad, buildBtn.y + pad + 4, buildBtn.w - pad * 2, buildBtn.h - pad * 2, 20, 'rgba(42, 14, 4, 0.45)');
-      fillRoundRect(
-        ctx,
-        buildBtn.x + pad,
-        buildBtn.y + pad,
-        buildBtn.w - pad * 2,
-        buildBtn.h - pad * 2,
-        20,
-        pressed ? 'rgba(186, 86, 22, 0.92)' : 'rgba(154, 62, 18, 0.86)',
-        '#f7cf7e',
-        3
-      );
-      fillRoundRect(ctx, buildBtn.x + pad + 8, buildBtn.y + pad + 4, buildBtn.w - pad * 2 - 16, 8, 4, 'rgba(255, 240, 200, 0.28)');
+      fillRoundRect(ctx, buildBtn.x + pad, buildBtn.y + pad + 4, buildBtn.w - pad * 2, buildBtn.h - pad * 2, 22, '#2a0e04', null, 0, 0.45);
+      fillRoundRect(ctx, buildBtn.x + pad, buildBtn.y + pad, buildBtn.w - pad * 2, buildBtn.h - pad * 2, 22, pressed ? '#ba5616' : '#9a3e12', '#f7cf7e', 3, 0.9);
       const btnText =
         gameState.feedStack.length >= FEED_DEMO_RECIPE.length
           ? '点一下 · 再做一个'

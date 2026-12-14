@@ -635,6 +635,7 @@ test('12. 静态约束守卫：双场景拆分、零 ctx.clip()、零外链、�
     'main.js',
     'krabby-core.js',
     'krabby-layout.js',
+    'krabby-bake.js',
     'krabby-render.js',
     'cloud-progress.js',
     'pointer-coordinates.js',
