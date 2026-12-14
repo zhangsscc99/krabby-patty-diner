@@ -1,14 +1,12 @@
 /// <reference path="./.dy/dy.d.ts" />
-// 蟹黄堡餐厅：按互动内容容器规范（container.md）做的双场景 Canvas 2D 参考模板：
-//   - Feed 页（scenes/feed.js）和详情页（scenes/detail.js）是同一个互动内容实例，共用画布和计分
-//   - Feed 首屏上报后预加载详情分包，切到详情才读取关卡并挂载
-//   - 生命周期只用 dy.onLifecycleChange：注册时同步拿到当前场景，之后切页、切后台、回前台都走它；还没收到场景（null）时按 Feed 处理
-//   - 布局按 dy.getSafeArea() 的快照：在 safeArea 里、避开 avoidAreas；dy.onSafeAreaChange 到了就重排。没有快照时用保守留边
-//   - 同步初始化时先拿 dy.deferFeedReady() 的 ready，首个场景画出来、点按接好后调用它，标记 SDK 首屏就绪
-//   - 此模板使用宿主的详情跳转按钮，布局为它留出位置
-// 通过全局 dy 使用已接入的能力（接口见 .dy/dy.d.ts）；文字绘制在画布上，中文字体随包提供（fonts/）。
+// 蟹黄堡餐厅：按互动内容容器规范（container.md）构建的双场景 Canvas 2D 入口：
+//   - Feed 页（scenes/feed.js）和详情页（scenes/detail.js）拆分为两个文件，共用画布与 krabby-core.js 状态
+//   - Feed 首屏上报（dy.deferFeedReady）后预加载详情分包，切到详情才读取配置并挂载
+//   - 浏览器 dev-only 入口：URL 带 ?scene=detail 时直达详情玩法；不带参数时行为与容器内一致
+//   - 生命周期统一用 dy.onLifecycleChange；布局按 dy.getSafeArea() / dy.onSafeAreaChange 动态避让
 
-import { createBestScore } from './cloud-progress.js';
+import { createCloudProgress } from './cloud-progress.js';
+import { gameState, mergeCloudProgress, serializeProgress } from './krabby-core.js';
 import { createLayerCache } from './layer-cache.js';
 import { pointerToCanvasUV } from './pointer-coordinates.js';
 import { createScene as createFeedScene } from './scenes/feed.js';
@@ -21,6 +19,26 @@ const H = 1560;
 const MIN_HIT = 88;
 // 没有宿主快照时的保守留边（设计坐标，container.md「安全区」）
 const FALLBACK = { left: 56, top: 196, right: W * 0.8, bottom: H * 0.75 };
+
+// 仅用于浏览器直开调试：读取 URL 查询参数 ?scene=detail；无参数或宿主已指定 scene 时不介入
+function readDevQueryScene() {
+  if (typeof window === 'undefined' || !window.location || typeof window.location.search !== 'string') {
+    return null;
+  }
+  const raw = window.location.search;
+  if (!raw || raw.length <= 1) return null;
+  const pairs = raw.slice(1).split('&');
+  for (let i = 0; i < pairs.length; i++) {
+    const idx = pairs[i].indexOf('=');
+    const key = idx >= 0 ? pairs[i].slice(0, idx) : pairs[i];
+    if (key !== 'scene') continue;
+    const val = idx >= 0 ? pairs[i].slice(idx + 1) : '';
+    if (val === 'detail' || val === 'feed') return val;
+  }
+  return null;
+}
+
+const devQueryScene = readDevQueryScene();
 
 // ---------------- 画布和坐标 ----------------
 const canvas = document.createElement('canvas');
@@ -41,14 +59,12 @@ function applyCanvasSize() {
   return true;
 }
 
-// 先确定主画布尺寸再取 2D 上下文，避免首屏重复重建底层 RenderBuffer。
 applyCanvasSize();
 const ctx = canvas.getContext('2d');
 let snapshot = dy.getSafeArea();
 let box = layoutBox();
 let font = 'sans-serif';
 
-// 逻辑像素（安全区快照）换成设计坐标 720×1560
 function toDesign(x, y) {
   return { x: (x * view.dpr - view.ox) / view.scale, y: (y * view.dpr - view.oy) / view.scale };
 }
@@ -69,7 +85,7 @@ function usable(rect) {
   return rect.right - rect.left >= MIN_HIT * 2 && rect.bottom - rect.top >= MIN_HIT * 3;
 }
 
-// layoutBox 是能放按钮和文字的最大矩形：在 safeArea 里，避开每一块 avoidAreas；放不下时为 null
+// layoutBox 是能放按钮和文字的最大矩形：在 safeArea 里，避开每一块 avoidAreas
 function layoutBox() {
   if (!snapshot) return FALLBACK;
   const safe = designRect(snapshot.safeArea);
@@ -97,15 +113,23 @@ function layoutBox() {
   }, null);
 }
 
-// ---------------- 共享状态（Feed 和详情页共用） ----------------
-const highScore = createBestScore(invalidate);
+// ---------------- 共享进度与云存档 ----------------
+const cloudProgress = createCloudProgress(
+  function () {
+    return serializeProgress(gameState);
+  },
+  function (record) {
+    mergeCloudProgress(gameState, record);
+    scheduleFrame();
+  }
+);
+
 const store = {
-  score: 0,
-  get best() { return highScore.best; },
-  recordBest: highScore.record,
-  addScore(delta) {
-    this.score += delta;
-    this.recordBest(this.score);
+  get best() {
+    return gameState.bestCoins;
+  },
+  saveProgress() {
+    cloudProgress.changed();
   },
 };
 
@@ -117,25 +141,23 @@ const app = {
   H: H,
   canvas: canvas,
   store: store,
-  createLayerCache,
+  createLayerCache: createLayerCache,
   get dpr() {
     return view.dpr || 1;
   },
   get font() {
     return font;
   },
-  // box 是当前能放按钮和文字的矩形（设计坐标），放不下时为 null
   get box() {
     return box;
   },
-  invalidate,
+  invalidate: scheduleFrame,
   applyDesignTransform(target) {
     target.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
   },
   vibrate() {
     if (typeof dy.vibrateShort !== 'function') return;
     const now = performance.now();
-    // 节流震动 IPC，避免高频连点/拖动塞满宿主 Binder 队列。
     if (now - lastVibrateAt < 70) return;
     lastVibrateAt = now;
     dy.vibrateShort({});
@@ -174,38 +196,36 @@ function render() {
     active.render(ctx);
   } else {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#101218';
+    ctx.fillStyle = '#0c5e7e';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   if (wanted !== 'detail' || activeName === wanted || !box) return;
   app.applyDesignTransform(ctx);
-  ctx.fillStyle = '#101218';
+  ctx.fillStyle = '#0b4f6c';
   ctx.fillRect(box.left, box.bottom - MIN_HIT, box.right - box.left, MIN_HIT);
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '28px ' + font;
-  ctx.fillText(loadFailed ? '详情加载失败，点此重试' : '正在加载详情…', (box.left + box.right) / 2, box.bottom - MIN_HIT / 2);
+  ctx.fillText(loadFailed ? '详情加载失败，点此重试' : '正在打开蟹黄堡餐厅…', (box.left + box.right) / 2, box.bottom - MIN_HIT / 2);
 }
 
-// 首个场景画出来、点按接好、有地方放按钮时调用 ready，只调一次
 function markReady() {
   if (readyCalled || paused || !active || activeName !== wanted || !box) return;
   readyCalled = true;
   ready();
   setTimeout(function () {
-    void highScore.start();
+    void cloudProgress.start();
     prefetchDetailIfFeed();
     loadFont().catch(function (err) { console.warn('[font] 中文字体加载失败', err); });
   }, 0);
 }
 
-// switchScene 切到 name：加载中又来了切换时，加载完再切到最后要的那个
 function switchScene(name) {
   if (name !== wanted) {
     active?.cancelPress?.();
     loadFailed = false;
-    invalidate();
+    scheduleFrame();
   }
   wanted = name;
   if (switching || name === activeName || loadFailed) return;
@@ -216,7 +236,7 @@ function switchScene(name) {
     active.mount(app);
     render();
     markReady();
-    invalidate();
+    scheduleFrame();
     return;
   }
   switching = loadDetailModule()
@@ -231,7 +251,7 @@ function switchScene(name) {
       console.warn('[scene] 加载失败', name, err);
       if (wanted === name) {
         loadFailed = true;
-        invalidate();
+        scheduleFrame();
       }
     })
     .then(function () {
@@ -267,21 +287,21 @@ function resize() {
         point.x >= box.left && point.x <= box.right && point.y >= box.bottom - MIN_HIT && point.y <= box.bottom) {
       loadFailed = false;
       switchScene(wanted);
-      invalidate();
+      scheduleFrame();
     } else if (active && activeName === wanted) {
       active.onPointer(type, point, e);
-      // 场景在静止态（update 返回 false）停掉 RAF 后，非 move 输入保底唤醒一次重绘，避免结算/重开按钮点击后画面定格。
-      if (type !== 'pointermove') invalidate();
+      if (type !== 'pointermove') scheduleFrame();
     }
   });
 });
+
 window.addEventListener('resize', resize);
 dy.onSafeAreaChange(function (next) {
   snapshot = next;
   relayout(applyCanvasSize());
 });
 
-function invalidate() {
+function scheduleFrame() {
   if (paused || frameId !== null) return;
   last = performance.now();
   frameId = requestAnimationFrame(frame);
@@ -292,7 +312,6 @@ function frame(now) {
   if (paused) return;
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
-  // update 返回 false 时场景已静止，等下一次输入或状态变化再画。
   const animating = active?.update && active.update(dt) !== false;
   render();
   markReady();
@@ -309,7 +328,7 @@ async function loadFont() {
   }
   if (family) {
     font = JSON.stringify(family) + ', sans-serif';
-    invalidate();
+    scheduleFrame();
   }
 }
 
@@ -323,8 +342,9 @@ dy.onLifecycleChange(function (state) {
     frameId = null;
     return;
   }
-  if (state.type === 'show') void highScore.start();
-  switchScene(state.scene ?? 'feed');
+  if (state.type === 'show') void cloudProgress.start();
+  const targetScene = state.scene ?? devQueryScene ?? 'feed';
+  switchScene(targetScene);
   if (readyCalled && state.type === 'show') setTimeout(prefetchDetailIfFeed, 0);
-  invalidate();
+  scheduleFrame();
 });

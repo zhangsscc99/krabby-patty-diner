@@ -1,0 +1,657 @@
+// 蟹黄堡餐厅 — 共享核心规则与状态模块（纯逻辑，零 DOM/Canvas 依赖）
+// Feed 场景与详情页场景共用同一套配方、关卡、升级与状态复位逻辑。
+
+export const INGREDIENTS = Object.freeze({
+  bun_bottom: Object.freeze({ id: 'bun_bottom', label: '底面包', short: '底面包', color: '#e69d45', role: 'bun_bottom', bonus: 0 }),
+  patty: Object.freeze({ id: 'patty', label: '蟹黄肉饼', short: '肉饼', color: '#8b4520', role: 'patty', bonus: 0 }),
+  lettuce: Object.freeze({ id: 'lettuce', label: '生菜', short: '生菜', color: '#4cc95b', role: 'topping', bonus: 0 }),
+  cheese: Object.freeze({ id: 'cheese', label: '芝士', short: '芝士', color: '#ffd13b', role: 'topping', bonus: 6 }),
+  tomato: Object.freeze({ id: 'tomato', label: '番茄', short: '番茄', color: '#ef4444', role: 'topping', bonus: 7 }),
+  sauce: Object.freeze({ id: 'sauce', label: '秘制酱', short: '秘制酱', color: '#ff7b47', role: 'topping', bonus: 9 }),
+  bun_top: Object.freeze({ id: 'bun_top', label: '顶面包', short: '顶面包', color: '#f0ab4b', role: 'bun_top', bonus: 0 }),
+});
+
+export const TOPPING_IDS = Object.freeze(['lettuce', 'cheese', 'tomato', 'sauce']);
+
+export const CUSTOMER_KINDS = Object.freeze(['starfish', 'octopus', 'crab', 'puffer']);
+
+export const UPGRADES = Object.freeze([
+  Object.freeze({
+    id: 'cheese',
+    type: 'topping',
+    targetId: 'cheese',
+    label: '解锁芝士',
+    short: '芝士',
+    cost: 30,
+    desc: '新配料 · 单价 +6',
+  }),
+  Object.freeze({
+    id: 'tomato',
+    type: 'topping',
+    targetId: 'tomato',
+    label: '解锁番茄',
+    short: '番茄',
+    cost: 55,
+    desc: '新配料 · 单价 +7',
+  }),
+  Object.freeze({
+    id: 'double_grill',
+    type: 'equipment',
+    targetId: 'double_grill',
+    label: '双火煎炉',
+    short: '双火炉',
+    cost: 70,
+    desc: '煎饼提速 2 倍',
+  }),
+  Object.freeze({
+    id: 'sauce',
+    type: 'topping',
+    targetId: 'sauce',
+    label: '解锁秘制酱',
+    short: '秘制酱',
+    cost: 90,
+    desc: '招牌配料 · 单价 +9',
+  }),
+]);
+
+export const LEVELS = Object.freeze([
+  Object.freeze({
+    id: 1,
+    name: '第1关 · 新手教学',
+    shortName: '第1关·教学',
+    isTutorial: true,
+    orderCount: 3,
+    maxToppings: 1,
+    allowedToppings: Object.freeze(['lettuce']),
+    timeLimit: null,
+    patienceLimit: null,
+    maxMissed: null,
+    basePrice: 15,
+  }),
+  Object.freeze({
+    id: 2,
+    name: '第2关 · 开业热身',
+    shortName: '第2关·开业',
+    isTutorial: false,
+    orderCount: 4,
+    maxToppings: 2,
+    allowedToppings: Object.freeze(['lettuce', 'cheese']),
+    timeLimit: 95,
+    patienceLimit: 32,
+    maxMissed: 2,
+    basePrice: 16,
+  }),
+  Object.freeze({
+    id: 3,
+    name: '第3关 · 午市高峰',
+    shortName: '第3关·高峰',
+    isTutorial: false,
+    orderCount: 5,
+    maxToppings: 3,
+    allowedToppings: Object.freeze(['lettuce', 'cheese', 'tomato']),
+    timeLimit: 105,
+    patienceLimit: 26,
+    maxMissed: 2,
+    basePrice: 18,
+  }),
+  Object.freeze({
+    id: 4,
+    name: '第4关 · 蟹黄招牌',
+    shortName: '第4关·招牌',
+    isTutorial: false,
+    orderCount: 6,
+    maxToppings: 4,
+    allowedToppings: Object.freeze(['lettuce', 'cheese', 'tomato', 'sauce']),
+    timeLimit: 115,
+    patienceLimit: 22,
+    maxMissed: 2,
+    basePrice: 20,
+  }),
+]);
+
+export const BASE_COOK_SECONDS = 1.6;
+export const DOUBLE_GRILL_COOK_SECONDS = 0.8;
+export const FEED_DEMO_RECIPE = Object.freeze(['bun_bottom', 'patty', 'lettuce', 'cheese', 'bun_top']);
+
+function pickOrderToppings(level, unlockedToppings, seq) {
+  const available = level.allowedToppings.filter(function (id) {
+    return unlockedToppings.indexOf(id) !== -1;
+  });
+  const pool = available.length > 0 ? available : ['lettuce'];
+  if (level.isTutorial || pool.length === 1) {
+    return [pool[0]];
+  }
+  const maxCount = Math.min(level.maxToppings, pool.length);
+  // 确定性多样组合：让玩家在单关内既遇到经典单料堡，也遇到新解锁配料与多层招牌堡
+  if (seq === 0 && pool.length >= 2) {
+    return [pool[pool.length - 1]];
+  }
+  if (seq === level.orderCount - 1) {
+    return pool.slice(0, maxCount);
+  }
+  const count = Math.min(maxCount, 1 + ((seq + 1) % maxCount));
+  const picked = [];
+  for (let i = 0; i < count; i++) {
+    const id = pool[(seq + i) % pool.length];
+    if (picked.indexOf(id) === -1) picked.push(id);
+  }
+  // 保持稳定的配料展示顺序，便于玩家一眼核对订单卡
+  picked.sort(function (a, b) {
+    return TOPPING_IDS.indexOf(a) - TOPPING_IDS.indexOf(b);
+  });
+  return picked;
+}
+
+function burgerTitle(toppings) {
+  if (toppings.length >= 4) return '全料招牌蟹黄堡';
+  if (toppings.indexOf('sauce') !== -1) return '秘制酱蟹黄堡';
+  if (toppings.indexOf('tomato') !== -1 && toppings.indexOf('cheese') !== -1) return '番茄芝士蟹黄堡';
+  if (toppings.indexOf('tomato') !== -1) return '鲜茄蟹黄堡';
+  if (toppings.indexOf('cheese') !== -1 && toppings.indexOf('lettuce') !== -1) return '双料芝士蟹黄堡';
+  if (toppings.indexOf('cheese') !== -1) return '芝士蟹黄堡';
+  return '经典蟹黄堡';
+}
+
+export function generateOrder(level, unlockedToppings, seq, orderUid) {
+  const toppings = pickOrderToppings(level, unlockedToppings, seq);
+  const required = ['bun_bottom', 'patty'].concat(toppings, ['bun_top']);
+  let price = level.basePrice;
+  for (let i = 0; i < toppings.length; i++) {
+    const info = INGREDIENTS[toppings[i]];
+    if (info) price += info.bonus;
+  }
+  return {
+    uid: orderUid,
+    seq: seq,
+    title: burgerTitle(toppings),
+    toppings: toppings,
+    required: required,
+    price: price,
+    customerKind: CUSTOMER_KINDS[(level.id + seq) % CUSTOMER_KINDS.length],
+    patience: level.patienceLimit,
+    maxPatience: level.patienceLimit,
+    served: false,
+  };
+}
+
+export function getCookDuration(state) {
+  return state.unlockedEquipment.indexOf('double_grill') !== -1
+    ? DOUBLE_GRILL_COOK_SECONDS
+    : BASE_COOK_SECONDS;
+}
+
+export function createGameState() {
+  const state = {
+    coins: 0,
+    bestCoins: 0,
+    highestClearedLevel: 0,
+    levelIndex: 0,
+    levelCoins: 0,
+    phase: 'playing', // 'playing' | 'level_clear' | 'level_fail' | 'all_clear'
+    unlockedToppings: ['lettuce'],
+    unlockedEquipment: [],
+    grill: { status: 'empty', progress: 0 }, // 'empty' | 'cooking' | 'ready'
+    plate: [],
+    currentOrder: null,
+    nextOrderUid: 1,
+    servedCount: 0,
+    missedCount: 0,
+    totalServed: 0,
+    timeLeft: null,
+    failReason: '',
+    feedback: { text: '欢迎开业！按高亮提示做第 1 个蟹黄堡', kind: 'info', timer: 3.5 },
+    lastServedPop: null, // { text, timer }
+    // Feed 体验区独立轻量进度（初始展示 4 层蟹黄堡一眼认出，点一下即盖顶面包完成出餐）
+    feedStack: ['bun_bottom', 'patty', 'lettuce', 'cheese'],
+    feedBurgersMade: 0,
+    feedMessage: '点一下盖上顶面包，赚开业金币！',
+    feedCelebrate: 0,
+  };
+  startLevel(state, 0);
+  return state;
+}
+
+export function getCurrentLevel(state) {
+  const idx = Math.max(0, Math.min(LEVELS.length - 1, state.levelIndex));
+  return LEVELS[idx];
+}
+
+export function setFeedback(state, text, kind, duration) {
+  state.feedback = {
+    text: text,
+    kind: kind || 'info',
+    timer: typeof duration === 'number' ? duration : 2.2,
+  };
+}
+
+export function startLevel(state, levelIndex) {
+  const idx = Math.max(0, Math.min(LEVELS.length - 1, levelIndex | 0));
+  const level = LEVELS[idx];
+  state.levelIndex = idx;
+  state.levelCoins = 0;
+  state.phase = 'playing';
+  state.grill = { status: 'empty', progress: 0 };
+  state.plate = [];
+  state.servedCount = 0;
+  state.missedCount = 0;
+  state.timeLeft = level.timeLimit;
+  state.failReason = '';
+  state.lastServedPop = null;
+  state.currentOrder = generateOrder(level, state.unlockedToppings, 0, state.nextOrderUid++);
+  setFeedback(
+    state,
+    level.isTutorial
+      ? '教学关不限时！按金框提示点【底面包】'
+      : level.shortName + '开始！按订单加料出餐',
+    'info',
+    3.5
+  );
+  return state;
+}
+
+export function resetGame(state) {
+  state.coins = 0;
+  state.levelCoins = 0;
+  state.levelIndex = 0;
+  state.unlockedToppings = ['lettuce'];
+  state.unlockedEquipment = [];
+  state.totalServed = 0;
+  state.nextOrderUid = 1;
+  state.feedStack = ['bun_bottom', 'patty', 'lettuce', 'cheese'];
+  state.feedBurgersMade = 0;
+  state.feedMessage = '点一下盖上顶面包，赚开业金币！';
+  state.feedCelebrate = 0;
+  startLevel(state, 0);
+  return state;
+}
+
+function missingToppings(state) {
+  if (!state.currentOrder) return [];
+  const list = [];
+  const req = state.currentOrder.toppings;
+  for (let i = 0; i < req.length; i++) {
+    if (state.plate.indexOf(req[i]) === -1) list.push(req[i]);
+  }
+  return list;
+}
+
+export function isBurgerComplete(state) {
+  const order = state.currentOrder;
+  if (!order || order.served) return false;
+  if (state.plate.length !== order.required.length) return false;
+  if (state.plate[0] !== 'bun_bottom') return false;
+  if (state.plate[1] !== 'patty') return false;
+  if (state.plate[state.plate.length - 1] !== 'bun_top') return false;
+  return missingToppings(state).length === 0;
+}
+
+export function getNextGuidedAction(state) {
+  if (state.phase !== 'playing' || !state.currentOrder) return null;
+  const order = state.currentOrder;
+  if (state.plate.indexOf('bun_bottom') === -1) {
+    return { action: 'bun_bottom', hint: '第 1 步：点【底面包】放到餐盘上' };
+  }
+  if (state.plate.indexOf('patty') === -1) {
+    if (state.grill.status === 'empty') {
+      return { action: 'grill', hint: '第 2 步：点【煎锅】开始煎蟹黄肉饼' };
+    }
+    if (state.grill.status === 'cooking') {
+      return { action: 'grill_wait', hint: '肉饼滋滋煎烤中，马上就熟…' };
+    }
+    return { action: 'grill', hint: '肉饼煎好啦！再点【煎锅】放上汉堡' };
+  }
+  const missing = missingToppings(state);
+  if (missing.length > 0) {
+    const nextId = missing[0];
+    const info = INGREDIENTS[nextId];
+    return { action: 'topping:' + nextId, hint: '第 3 步：按订单点【' + info.label + '】' };
+  }
+  if (state.plate.indexOf('bun_top') === -1) {
+    return { action: 'bun_top', hint: '第 4 步：点【顶面包】盖上封顶' };
+  }
+  return { action: 'serve', hint: '最后一步：点【出餐】收 ' + order.price + ' 金币！' };
+}
+
+export function tapBunBottom(state) {
+  if (state.phase !== 'playing' || !state.currentOrder) {
+    return { ok: false, reason: 'not_playing' };
+  }
+  if (state.plate.indexOf('bun_bottom') !== -1) {
+    setFeedback(state, '盘子里已经有底面包啦', 'warn');
+    return { ok: false, reason: 'already_has_bun_bottom' };
+  }
+  state.plate.push('bun_bottom');
+  setFeedback(state, '放好底面包！接着煎蟹黄肉饼', 'good', 1.8);
+  return { ok: true, added: 'bun_bottom' };
+}
+
+export function tapGrill(state) {
+  if (state.phase !== 'playing' || !state.currentOrder) {
+    return { ok: false, reason: 'not_playing' };
+  }
+  if (state.grill.status === 'empty') {
+    state.grill.status = 'cooking';
+    state.grill.progress = 0;
+    setFeedback(state, '肉饼下锅啦！稍等片刻就会熟', 'info', 1.8);
+    return { ok: true, action: 'start_cooking' };
+  }
+  if (state.grill.status === 'cooking') {
+    setFeedback(state, '肉饼还没熟，再等一下下', 'warn', 1.5);
+    return { ok: false, reason: 'still_cooking' };
+  }
+  // grill.status === 'ready' -> 装盘前做顺序校验，不消耗订单也不丢失肉饼
+  if (state.plate.indexOf('bun_bottom') === -1) {
+    setFeedback(state, '先点【底面包】铺底，再放肉饼！', 'error', 2.0);
+    return { ok: false, reason: 'need_bun_bottom' };
+  }
+  if (state.plate.indexOf('patty') !== -1) {
+    setFeedback(state, '这个汉堡已经有肉饼啦', 'warn', 1.8);
+    return { ok: false, reason: 'already_has_patty' };
+  }
+  state.plate.push('patty');
+  state.grill.status = 'empty';
+  state.grill.progress = 0;
+  setFeedback(state, '香喷喷肉饼装盘！按订单加配料', 'good', 1.8);
+  return { ok: true, action: 'place_patty', added: 'patty' };
+}
+
+export function tapTopping(state, toppingId) {
+  if (state.phase !== 'playing' || !state.currentOrder) {
+    return { ok: false, reason: 'not_playing' };
+  }
+  const info = INGREDIENTS[toppingId];
+  if (!info || info.role !== 'topping') {
+    return { ok: false, reason: 'invalid_topping' };
+  }
+  if (state.unlockedToppings.indexOf(toppingId) === -1) {
+    setFeedback(state, info.label + '还没解锁，过关后可用金币解锁', 'warn', 2.0);
+    return { ok: false, reason: 'locked_topping' };
+  }
+  if (state.plate.indexOf('bun_bottom') === -1) {
+    setFeedback(state, '先放【底面包】，再依次加料！', 'error', 2.0);
+    return { ok: false, reason: 'need_bun_bottom' };
+  }
+  if (state.plate.indexOf('patty') === -1) {
+    setFeedback(state, '先放煎好的【肉饼】，再加' + info.label + '！', 'error', 2.0);
+    return { ok: false, reason: 'need_patty' };
+  }
+  if (state.plate.indexOf('bun_top') !== -1) {
+    setFeedback(state, '汉堡已经封顶，直接点【出餐】吧！', 'warn', 1.8);
+    return { ok: false, reason: 'already_closed' };
+  }
+  if (state.currentOrder.toppings.indexOf(toppingId) === -1) {
+    setFeedback(state, '顾客没点【' + info.label + '】，已帮你拦住！', 'error', 2.2);
+    return { ok: false, reason: 'unwanted_ingredient' };
+  }
+  if (state.plate.indexOf(toppingId) !== -1) {
+    setFeedback(state, '已经加过【' + info.label + '】啦', 'warn', 1.8);
+    return { ok: false, reason: 'duplicate_ingredient' };
+  }
+  state.plate.push(toppingId);
+  const left = missingToppings(state);
+  if (left.length === 0) {
+    setFeedback(state, '配料齐啦！点【顶面包】盖上', 'good', 1.8);
+  } else {
+    setFeedback(state, '已加' + info.label + '，还差' + INGREDIENTS[left[0]].label, 'good', 1.8);
+  }
+  return { ok: true, added: toppingId };
+}
+
+export function tapBunTop(state) {
+  if (state.phase !== 'playing' || !state.currentOrder) {
+    return { ok: false, reason: 'not_playing' };
+  }
+  if (state.plate.indexOf('bun_bottom') === -1) {
+    setFeedback(state, '先放【底面包】铺底！', 'error', 2.0);
+    return { ok: false, reason: 'need_bun_bottom' };
+  }
+  if (state.plate.indexOf('patty') === -1) {
+    setFeedback(state, '还没放【肉饼】，不能封顶！', 'error', 2.0);
+    return { ok: false, reason: 'need_patty' };
+  }
+  if (state.plate.indexOf('bun_top') !== -1) {
+    setFeedback(state, '已经盖好顶面包，快点【出餐】！', 'warn', 1.8);
+    return { ok: false, reason: 'already_has_bun_top' };
+  }
+  const missing = missingToppings(state);
+  if (missing.length > 0) {
+    const names = missing.map(function (id) { return INGREDIENTS[id].label; }).join('、');
+    setFeedback(state, '还差【' + names + '】没加！', 'error', 2.2);
+    return { ok: false, reason: 'missing_toppings', missing: missing };
+  }
+  state.plate.push('bun_top');
+  setFeedback(state, '蟹黄堡做好啦！点【出餐】收金币', 'good', 2.0);
+  return { ok: true, added: 'bun_top' };
+}
+
+export function clearPlate(state) {
+  if (state.phase !== 'playing') return { ok: false, reason: 'not_playing' };
+  if (state.plate.length === 0) {
+    setFeedback(state, '餐盘本来就是空的', 'info', 1.4);
+    return { ok: false, reason: 'already_empty' };
+  }
+  state.plate = [];
+  setFeedback(state, '已清空餐盘，重新按订单制作', 'info', 1.8);
+  return { ok: true };
+}
+
+export function tapServe(state) {
+  if (state.phase !== 'playing') {
+    return { ok: false, reason: 'not_playing' };
+  }
+  const order = state.currentOrder;
+  if (!order) {
+    return { ok: false, reason: 'no_order' };
+  }
+  if (order.served) {
+    return { ok: false, reason: 'already_served' };
+  }
+  if (!isBurgerComplete(state)) {
+    const guide = getNextGuidedAction(state);
+    setFeedback(state, guide ? '还没做好：' + guide.hint : '汉堡还没做好，不能出餐', 'error', 2.0);
+    return { ok: false, reason: 'burger_incomplete' };
+  }
+  // 幂等标记：同一订单只结算一次
+  order.served = true;
+  const earned = order.price;
+  state.coins += earned;
+  state.levelCoins += earned;
+  if (state.coins > state.bestCoins) state.bestCoins = state.coins;
+  state.servedCount += 1;
+  state.totalServed += 1;
+  state.plate = [];
+  state.lastServedPop = { text: '+' + earned + ' 金币', timer: 1.1 };
+
+  const level = getCurrentLevel(state);
+  if (state.servedCount >= level.orderCount) {
+    if (level.id > state.highestClearedLevel) {
+      state.highestClearedLevel = level.id;
+    }
+    state.currentOrder = null;
+    state.phase = state.levelIndex >= LEVELS.length - 1 ? 'all_clear' : 'level_clear';
+    setFeedback(
+      state,
+      state.phase === 'all_clear'
+        ? '恭喜通关全部关卡！本关赚了 ' + state.levelCoins + ' 金币'
+        : level.shortName + '过关！赚了 ' + state.levelCoins + ' 金币，可解锁新品',
+      'good',
+      4.0
+    );
+    return { ok: true, earned: earned, levelCleared: true, phase: state.phase };
+  }
+
+  state.currentOrder = generateOrder(level, state.unlockedToppings, state.servedCount, state.nextOrderUid++);
+  setFeedback(state, '出餐成功 +' + earned + ' 金币！下一位顾客到店', 'good', 2.0);
+  return { ok: true, earned: earned, levelCleared: false, nextOrderUid: state.currentOrder.uid };
+}
+
+export function isUpgradeUnlocked(state, upgradeId) {
+  for (let i = 0; i < UPGRADES.length; i++) {
+    const u = UPGRADES[i];
+    if (u.id !== upgradeId) continue;
+    if (u.type === 'topping') return state.unlockedToppings.indexOf(u.targetId) !== -1;
+    return state.unlockedEquipment.indexOf(u.targetId) !== -1;
+  }
+  return false;
+}
+
+export function buyUpgrade(state, upgradeId) {
+  let item = null;
+  for (let i = 0; i < UPGRADES.length; i++) {
+    if (UPGRADES[i].id === upgradeId) {
+      item = UPGRADES[i];
+      break;
+    }
+  }
+  if (!item) return { ok: false, reason: 'unknown_upgrade' };
+  if (isUpgradeUnlocked(state, upgradeId)) {
+    setFeedback(state, item.short + '已经解锁过啦', 'info', 1.6);
+    return { ok: false, reason: 'already_unlocked' };
+  }
+  if (state.coins < item.cost) {
+    setFeedback(state, '金币还差 ' + (item.cost - state.coins) + '，再多做几单吧', 'warn', 2.0);
+    return { ok: false, reason: 'insufficient_coins', needed: item.cost - state.coins };
+  }
+  state.coins -= item.cost;
+  if (item.type === 'topping') {
+    state.unlockedToppings.push(item.targetId);
+  } else {
+    state.unlockedEquipment.push(item.targetId);
+  }
+  setFeedback(state, '解锁成功：' + item.label + '！', 'good', 2.4);
+  return { ok: true, upgrade: item };
+}
+
+export function advanceToNextLevel(state) {
+  if (state.levelIndex < LEVELS.length - 1) {
+    return startLevel(state, state.levelIndex + 1);
+  }
+  return startLevel(state, 0);
+}
+
+export function retryCurrentLevel(state) {
+  return startLevel(state, state.levelIndex);
+}
+
+export function tickGame(state, dt) {
+  const step = Math.max(0, Math.min(0.1, +dt || 0));
+  if (state.feedback && state.feedback.timer > 0) {
+    state.feedback.timer = Math.max(0, state.feedback.timer - step);
+  }
+  if (state.lastServedPop) {
+    state.lastServedPop.timer -= step;
+    if (state.lastServedPop.timer <= 0) state.lastServedPop = null;
+  }
+  if (state.feedCelebrate > 0) {
+    state.feedCelebrate = Math.max(0, state.feedCelebrate - step);
+  }
+  if (state.phase !== 'playing') return;
+
+  // 煎锅推进
+  if (state.grill.status === 'cooking') {
+    const cookSeconds = getCookDuration(state);
+    state.grill.progress = Math.min(1, state.grill.progress + step / cookSeconds);
+    if (state.grill.progress >= 1) {
+      state.grill.status = 'ready';
+      state.grill.progress = 1;
+      setFeedback(state, '肉饼煎好啦！点【煎锅】放上汉堡', 'good', 2.0);
+    }
+  }
+
+  const level = getCurrentLevel(state);
+  if (level.isTutorial) return; // 教学关不设倒计时与失败惩罚
+
+  // 正式关营业总时长
+  if (typeof state.timeLeft === 'number') {
+    state.timeLeft = Math.max(0, state.timeLeft - step);
+    if (state.timeLeft <= 0) {
+      state.phase = 'level_fail';
+      state.failReason = '营业时间结束，还差 ' + (level.orderCount - state.servedCount) + ' 单达标';
+      setFeedback(state, state.failReason, 'error', 4.0);
+      return;
+    }
+  }
+
+  // 正式关顾客耐心
+  if (state.currentOrder && typeof state.currentOrder.patience === 'number') {
+    state.currentOrder.patience = Math.max(0, state.currentOrder.patience - step);
+    if (state.currentOrder.patience <= 0) {
+      state.missedCount += 1;
+      state.plate = [];
+      if (typeof level.maxMissed === 'number' && state.missedCount >= level.maxMissed) {
+        state.phase = 'level_fail';
+        state.failReason = '有 ' + state.missedCount + ' 位顾客等太久离开啦';
+        setFeedback(state, state.failReason, 'error', 4.0);
+        return;
+      }
+      state.currentOrder = generateOrder(level, state.unlockedToppings, state.servedCount + state.missedCount, state.nextOrderUid++);
+      setFeedback(state, '顾客等急走啦！快接待下一位', 'error', 2.2);
+    }
+  }
+}
+
+// Feed 页独立单击试做：每次单击叠一层蟹黄堡，叠满 5 层发体验奖励并自动可重新叠
+export function tapFeedBuild(state) {
+  if (state.feedStack.length >= FEED_DEMO_RECIPE.length) {
+    state.feedStack = [FEED_DEMO_RECIPE[0]];
+    state.feedMessage = '新汉堡开工！再点继续叠层';
+    return { ok: true, completed: false, layer: FEED_DEMO_RECIPE[0], stackLen: 1 };
+  }
+  const nextLayer = FEED_DEMO_RECIPE[state.feedStack.length];
+  state.feedStack.push(nextLayer);
+  if (state.feedStack.length >= FEED_DEMO_RECIPE.length) {
+    state.feedBurgersMade += 1;
+    state.coins += 5;
+    if (state.coins > state.bestCoins) state.bestCoins = state.coins;
+    state.feedCelebrate = 1.4;
+    state.feedMessage = '蟹黄堡完成！开业基金 +5 金币';
+    return { ok: true, completed: true, layer: nextLayer, stackLen: state.feedStack.length, bonus: 5 };
+  }
+  const info = INGREDIENTS[nextLayer];
+  state.feedMessage = '已加' + info.label + '（' + state.feedStack.length + '/' + FEED_DEMO_RECIPE.length + '层）';
+  return { ok: true, completed: false, layer: nextLayer, stackLen: state.feedStack.length };
+}
+
+// 云存档快照与合并
+export function serializeProgress(state) {
+  return {
+    version: 1,
+    bestCoins: state.bestCoins,
+    highestClearedLevel: state.highestClearedLevel,
+    unlockedToppings: state.unlockedToppings.slice(),
+    unlockedEquipment: state.unlockedEquipment.slice(),
+  };
+}
+
+export function mergeCloudProgress(state, record) {
+  if (!record || typeof record !== 'object') throw new Error('无效云存档');
+  if (typeof record.bestCoins !== 'number' || !Number.isFinite(record.bestCoins) || record.bestCoins < 0) {
+    throw new Error('无效最高金币');
+  }
+  if (typeof record.highestClearedLevel !== 'number' || !Number.isFinite(record.highestClearedLevel) || record.highestClearedLevel < 0) {
+    throw new Error('无效通关数');
+  }
+  const bestCoins = Math.floor(record.bestCoins);
+  const highestClearedLevel = Math.min(LEVELS.length, Math.floor(record.highestClearedLevel));
+  if (bestCoins > state.bestCoins) state.bestCoins = bestCoins;
+  if (highestClearedLevel > state.highestClearedLevel) state.highestClearedLevel = highestClearedLevel;
+  if (Array.isArray(record.unlockedToppings)) {
+    for (let i = 0; i < record.unlockedToppings.length; i++) {
+      const id = record.unlockedToppings[i];
+      if (TOPPING_IDS.indexOf(id) !== -1 && state.unlockedToppings.indexOf(id) === -1) {
+        state.unlockedToppings.push(id);
+      }
+    }
+  }
+  if (Array.isArray(record.unlockedEquipment)) {
+    for (let i = 0; i < record.unlockedEquipment.length; i++) {
+      const id = record.unlockedEquipment[i];
+      if (id === 'double_grill' && state.unlockedEquipment.indexOf(id) === -1) {
+        state.unlockedEquipment.push(id);
+      }
+    }
+  }
+}
+
+// 供两场景共享的全局单例状态（ES 模块只执行一次，Feed 进详情无缝续接）
+export const gameState = createGameState();

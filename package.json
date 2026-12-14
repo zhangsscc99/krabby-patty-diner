@@ -1,0 +1,10 @@
+{
+  "name": "krabby-patty-diner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "蟹黄堡餐厅经营游戏（抖音小站 CLI 竖屏 Canvas 2D 互动内容）",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}
