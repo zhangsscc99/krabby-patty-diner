@@ -196,12 +196,12 @@ function render() {
     active.render(ctx);
   } else {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#0c5e7e';
+    ctx.fillStyle = '#4e220d';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   if (wanted !== 'detail' || activeName === wanted || !box) return;
   app.applyDesignTransform(ctx);
-  ctx.fillStyle = '#0b4f6c';
+  ctx.fillStyle = '#5c2810';
   ctx.fillRect(box.left, box.bottom - MIN_HIT, box.right - box.left, MIN_HIT);
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
