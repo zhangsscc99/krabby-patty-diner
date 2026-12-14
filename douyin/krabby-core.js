@@ -13,7 +13,78 @@ export const INGREDIENTS = Object.freeze({
 
 export const TOPPING_IDS = Object.freeze(['lettuce', 'cheese', 'tomato', 'sauce']);
 
-export const CUSTOMER_KINDS = Object.freeze(['starfish', 'octopus', 'crab', 'puffer']);
+// 固定三位海底顾客：派大星 / 蟹老板 / 章鱼哥（先后来到、一次一位、随机刷新）
+export const CUSTOMERS = Object.freeze([
+  Object.freeze({
+    id: 'patrick',
+    name: '派大星',
+    kind: 'patrick',
+    greeting: '我要吃蟹黄堡！',
+    happyText: '太好吃啦！',
+    accent: '#ff8da1',
+  }),
+  Object.freeze({
+    id: 'mr_krabs',
+    name: '蟹老板',
+    kind: 'mr_krabs',
+    greeting: '来个招牌蟹黄堡！',
+    happyText: '香喷喷真值钱！',
+    accent: '#e63946',
+  }),
+  Object.freeze({
+    id: 'squidward',
+    name: '章鱼哥',
+    kind: 'squidward',
+    greeting: '快点，来个简单的。',
+    happyText: '嗯，还算不错。',
+    accent: '#7ec4b8',
+  }),
+]);
+
+export const CUSTOMER_KINDS = Object.freeze(CUSTOMERS.map(function (c) { return c.kind; }));
+export const CUSTOMER_NAMES = Object.freeze(CUSTOMERS.map(function (c) { return c.name; }));
+
+export const CHEF_ACTOR_INFO = Object.freeze({
+  id: 'chef_spongebob',
+  name: '海绵宝宝',
+  role: 'chef',
+  side: 'stove',
+  facing: 'up',
+});
+
+// 教学关唯一极简汉堡配方（配方数 = 1，步骤数 = 5：底面包 → 煎肉饼 → 加生菜 → 盖顶面包 → 出餐）
+export const TUTORIAL_RECIPE = Object.freeze({
+  id: 'simple_krabby_patty',
+  title: '简易蟹黄堡',
+  toppings: Object.freeze(['lettuce']),
+  required: Object.freeze(['bun_bottom', 'patty', 'lettuce', 'bun_top']),
+  steps: Object.freeze(['bun_bottom', 'patty', 'lettuce', 'bun_top', 'serve']),
+});
+
+export function createSeededRng(seed) {
+  let s = (seed >>> 0) || 1;
+  return function nextRandom() {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function pickRandomCustomer(rng) {
+  const fn = typeof rng === 'function' ? rng : Math.random;
+  const r = fn();
+  const clamped = Number.isFinite(r) ? Math.max(0, Math.min(0.999999, r)) : 0;
+  const idx = Math.floor(clamped * CUSTOMERS.length);
+  return CUSTOMERS[idx];
+}
+
+export function getCustomerByKind(kind) {
+  for (let i = 0; i < CUSTOMERS.length; i++) {
+    if (CUSTOMERS[i].kind === kind || CUSTOMERS[i].id === kind) return CUSTOMERS[i];
+  }
+  return CUSTOMERS[0];
+}
 
 export const UPGRADES = Object.freeze([
   Object.freeze({
@@ -57,10 +128,12 @@ export const UPGRADES = Object.freeze([
 export const LEVELS = Object.freeze([
   Object.freeze({
     id: 1,
-    name: '第1关 · 新手教学',
-    shortName: '第1关·教学',
+    name: '教学关 · 简易蟹黄堡',
+    shortName: '教学关',
     isTutorial: true,
     orderCount: 3,
+    recipeCount: 1,
+    maxSteps: TUTORIAL_RECIPE.steps.length,
     maxToppings: 1,
     allowedToppings: Object.freeze(['lettuce']),
     timeLimit: null,
@@ -74,6 +147,8 @@ export const LEVELS = Object.freeze([
     shortName: '第2关·开业',
     isTutorial: false,
     orderCount: 4,
+    recipeCount: 3,
+    maxSteps: 6,
     maxToppings: 2,
     allowedToppings: Object.freeze(['lettuce', 'cheese']),
     timeLimit: 95,
@@ -87,6 +162,8 @@ export const LEVELS = Object.freeze([
     shortName: '第3关·高峰',
     isTutorial: false,
     orderCount: 5,
+    recipeCount: 5,
+    maxSteps: 7,
     maxToppings: 3,
     allowedToppings: Object.freeze(['lettuce', 'cheese', 'tomato']),
     timeLimit: 105,
@@ -100,6 +177,8 @@ export const LEVELS = Object.freeze([
     shortName: '第4关·招牌',
     isTutorial: false,
     orderCount: 6,
+    recipeCount: 6,
+    maxSteps: 8,
     maxToppings: 4,
     allowedToppings: Object.freeze(['lettuce', 'cheese', 'tomato', 'sauce']),
     timeLimit: 115,
@@ -109,9 +188,9 @@ export const LEVELS = Object.freeze([
   }),
 ]);
 
-export const BASE_COOK_SECONDS = 1.6;
-export const DOUBLE_GRILL_COOK_SECONDS = 0.8;
-export const FEED_DEMO_RECIPE = Object.freeze(['bun_bottom', 'patty', 'lettuce', 'cheese', 'bun_top']);
+export const BASE_COOK_SECONDS = 1.2;
+export const DOUBLE_GRILL_COOK_SECONDS = 0.6;
+export const FEED_DEMO_RECIPE = Object.freeze(['bun_bottom', 'patty', 'lettuce', 'bun_top']);
 
 function pickOrderToppings(level, unlockedToppings, seq) {
   const available = level.allowedToppings.filter(function (id) {
@@ -152,22 +231,32 @@ function burgerTitle(toppings) {
   return '经典蟹黄堡';
 }
 
-export function generateOrder(level, unlockedToppings, seq, orderUid) {
-  const toppings = pickOrderToppings(level, unlockedToppings, seq);
-  const required = ['bun_bottom', 'patty'].concat(toppings, ['bun_top']);
+export function generateOrder(level, unlockedToppings, seq, orderUid, rng) {
+  const toppings = level.isTutorial
+    ? TUTORIAL_RECIPE.toppings.slice()
+    : pickOrderToppings(level, unlockedToppings, seq);
+  const required = level.isTutorial
+    ? TUTORIAL_RECIPE.required.slice()
+    : ['bun_bottom', 'patty'].concat(toppings, ['bun_top']);
   let price = level.basePrice;
   for (let i = 0; i < toppings.length; i++) {
     const info = INGREDIENTS[toppings[i]];
     if (info) price += info.bonus;
   }
+  const customer = pickRandomCustomer(rng);
   return {
     uid: orderUid,
     seq: seq,
-    title: burgerTitle(toppings),
+    recipeId: level.isTutorial ? TUTORIAL_RECIPE.id : 'burger_' + toppings.join('_'),
+    title: level.isTutorial ? TUTORIAL_RECIPE.title : burgerTitle(toppings),
     toppings: toppings,
     required: required,
+    stepCount: required.length + 1,
     price: price,
-    customerKind: CUSTOMER_KINDS[(level.id + seq) % CUSTOMER_KINDS.length],
+    customerId: customer.id,
+    customerName: customer.name,
+    customerKind: customer.kind,
+    customerGreeting: customer.greeting,
     patience: level.patienceLimit,
     maxPatience: level.patienceLimit,
     served: false,
@@ -201,10 +290,13 @@ export function createGameState() {
     failReason: '',
     feedback: { text: '欢迎开业！按高亮提示做第 1 个蟹黄堡', kind: 'info', timer: 3.5 },
     lastServedPop: null, // { text, timer }
-    // Feed 体验区独立轻量进度（初始展示 4 层蟹黄堡一眼认出，点一下即盖顶面包完成出餐）
-    feedStack: ['bun_bottom', 'patty', 'lettuce', 'cheese'],
+    chefMood: 'idle', // 'idle' | 'cooking' | 'happy' | 'oops'
+    chefMoodTimer: 0,
+    satisfaction: 100,
+    // Feed 体验区独立轻量进度（初始展示 3 层蟹黄堡一眼认出，点一下即盖顶面包完成出餐）
+    feedStack: ['bun_bottom', 'patty', 'lettuce'],
     feedBurgersMade: 0,
-    feedMessage: '点一下盖上顶面包，赚开业金币！',
+    feedMessage: '点一下盖上顶面包，帮海绵宝宝出餐！',
     feedCelebrate: 0,
   };
   startLevel(state, 0);
@@ -237,11 +329,14 @@ export function startLevel(state, levelIndex) {
   state.timeLeft = level.timeLimit;
   state.failReason = '';
   state.lastServedPop = null;
+  state.chefMood = 'idle';
+  state.chefMoodTimer = 0;
+  state.satisfaction = 100;
   state.currentOrder = generateOrder(level, state.unlockedToppings, 0, state.nextOrderUid++);
   setFeedback(
     state,
     level.isTutorial
-      ? '教学关不限时！按金框提示点【底面包】'
+      ? '教学关：按金框点底部【底面包】开始！'
       : level.shortName + '开始！按订单加料出餐',
     'info',
     3.5
@@ -257,9 +352,9 @@ export function resetGame(state) {
   state.unlockedEquipment = [];
   state.totalServed = 0;
   state.nextOrderUid = 1;
-  state.feedStack = ['bun_bottom', 'patty', 'lettuce', 'cheese'];
+  state.feedStack = ['bun_bottom', 'patty', 'lettuce'];
   state.feedBurgersMade = 0;
-  state.feedMessage = '点一下盖上顶面包，赚开业金币！';
+  state.feedMessage = '点一下盖上顶面包，帮海绵宝宝出餐！';
   state.feedCelebrate = 0;
   startLevel(state, 0);
   return state;
@@ -309,7 +404,7 @@ export function getNextGuidedAction(state) {
   if (state.plate.indexOf('bun_top') === -1) {
     return { action: 'bun_top', hint: '第 4 步：点【顶面包】盖上封顶' };
   }
-  return { action: 'serve', hint: '最后一步：点【出餐】收 ' + order.price + ' 金币！' };
+  return { action: 'serve', hint: '第 5 步：点【出餐】端给' + order.customerName + '！' };
 }
 
 export function tapBunBottom(state) {
@@ -332,7 +427,9 @@ export function tapGrill(state) {
   if (state.grill.status === 'empty') {
     state.grill.status = 'cooking';
     state.grill.progress = 0;
-    setFeedback(state, '肉饼下锅啦！稍等片刻就会熟', 'info', 1.8);
+    state.chefMood = 'cooking';
+    state.chefMoodTimer = 1.4;
+    setFeedback(state, '海绵宝宝下肉饼啦！稍等片刻就熟', 'info', 1.8);
     return { ok: true, action: 'start_cooking' };
   }
   if (state.grill.status === 'cooking') {
@@ -460,6 +557,8 @@ export function tapServe(state) {
   state.servedCount += 1;
   state.totalServed += 1;
   state.plate = [];
+  state.chefMood = 'happy';
+  state.chefMoodTimer = 1.4;
   state.lastServedPop = { text: '+' + earned + ' 金币', timer: 1.1 };
 
   const level = getCurrentLevel(state);
@@ -542,6 +641,12 @@ export function tickGame(state, dt) {
     state.lastServedPop.timer -= step;
     if (state.lastServedPop.timer <= 0) state.lastServedPop = null;
   }
+  if (state.chefMoodTimer > 0) {
+    state.chefMoodTimer = Math.max(0, state.chefMoodTimer - step);
+    if (state.chefMoodTimer === 0) {
+      state.chefMood = state.grill.status === 'cooking' ? 'cooking' : 'idle';
+    }
+  }
   if (state.feedCelebrate > 0) {
     state.feedCelebrate = Math.max(0, state.feedCelebrate - step);
   }
@@ -577,6 +682,7 @@ export function tickGame(state, dt) {
     state.currentOrder.patience = Math.max(0, state.currentOrder.patience - step);
     if (state.currentOrder.patience <= 0) {
       state.missedCount += 1;
+      state.satisfaction = Math.max(0, state.satisfaction - 30);
       state.plate = [];
       if (typeof level.maxMissed === 'number' && state.missedCount >= level.maxMissed) {
         state.phase = 'level_fail';
