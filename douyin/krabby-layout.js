@@ -1,13 +1,13 @@
 // 蟹黄堡餐厅 — 共享布局与热区几何计算模块（纯计算，零 DOM/Canvas 依赖）
-// 9:16 竖屏设计坐标（720×1560，宽高比 0.4615 ≤ 0.70）：
-//   四区域自上而下严格堆叠不重叠：
-//     1. statusBar（顶部状态条：倒计时 / 满意度与评分 / 顾客队列）
-//     2. customerZone（顾客区：当前顾客面向下 + 竖排订单卡）
-//     3. stoveZone（灶台操作区：引导条 + 煎锅 / 汉堡装盘 / 主厨海绵宝宝同横向带，主厨面向上）
-//     4. trayZone（底部食材托盘：教学关精简单排 4 格，正式关双排 8 格）
-// 保证所有可点热区 ≥ 88×88、落在安全区内且互不重叠；主厨与顾客包围盒不与热区、订单卡或托盘重叠。
+// 9:16 竖屏连续场景骨架（720×1560，宽高比 0.4615 ≤ 0.70）：
+//   四主带自上而下严格递进不重叠，一条单向产线 + 一个对外出餐窗口：
+//     1. statusBar（极薄物理 HUD 牌：计时 / 星级与金币 / 顾客队列）
+//     2. customerZone（出餐窗口带：左侧窗外顾客 + 窗口递餐台 window + 挂窗订单卡 + 右侧收银机 register）
+//     3. stoveZone（工作带：主厨海绵宝宝站立于组装台后 + 从左到右单向产线 grill < griddle < assembly < sauce）
+//     4. trayZone（底部带：全量配料库热区 底面包/生菜/芝士/番茄 + 左下自动饮料机 drink / 顶面包 / 清理 / 出餐托盘）
+// 保证六工位与窗口、七种配料热区均 ≥ 88×88、落在安全区内且互不重叠；主厨与顾客包围盒不与热区或订单卡重叠。
 
-import { CHEF_ACTOR_INFO, TOPPING_IDS, UPGRADES } from './krabby-core.js';
+import { CHEF_ACTOR_INFO, UPGRADES } from './krabby-core.js';
 
 export const DESIGN_W = 720;
 export const DESIGN_H = 1560;
@@ -99,22 +99,23 @@ export function computeFeedLayout(box) {
   };
 }
 
-// 详情页经营主玩法布局（竖屏四区域自上而下堆叠，主厨海绵宝宝全状态常驻可见）
+// 详情页经营主玩法布局（出餐窗口 + 六工位单向产线 + 全量 7 种配料独立热区 + 主厨海绵宝宝常驻锚点）
 export function computeDetailLayout(box, phase, options) {
   const currentPhase = phase || 'playing';
   const opts = options || {};
-  const isTutorial = opts.isTutorial !== false; // 默认教学关精简版式
+  const isTutorial = opts.isTutorial !== false;
   const bw = box.right - box.left;
   const bh = box.bottom - box.top;
   const cx = (box.left + box.right) / 2;
-  const padX = bw >= 440 ? 10 : 4;
-  const padY = Math.max(6, Math.min(12, Math.floor(bh * 0.011)));
+  const compact = bw < 450 || bh < 840;
+  const padX = compact ? 4 : 8;
+  const padY = compact ? 4 : Math.max(6, Math.min(10, Math.floor(bh * 0.008)));
   const uw = Math.max(MIN_HIT, bw - padX * 2);
   const innerLeft = box.left + padX;
-  const gapX = bw >= 440 ? 10 : 6;
-  const rowGap = Math.max(8, Math.min(14, Math.floor(bh * 0.013)));
+  const gapX = compact ? 6 : 10;
+  const rowGap = Math.max(6, Math.min(12, Math.floor(bh * 0.011)));
 
-  // 通关/全通结算态：顶部左侧结算卡 + 右侧海绵宝宝主厨庆祝区（互不遮挡，常驻可见）
+  // 通关/全通结算态：主厨海绵宝宝在右侧常驻庆祝，不被结算牌或按钮遮挡
   if (currentPhase === 'level_clear' || currentPhase === 'all_clear') {
     const btnH = Math.max(MIN_HIT, Math.min(102, Math.floor(bh * 0.105)));
     const halfW = (uw - gapX) / 2;
@@ -182,7 +183,6 @@ export function computeDetailLayout(box, phase, options) {
       },
     ];
 
-    const hitboxes = upgradeButtons.concat([nextBtn, restartBtn]);
     return {
       phase: currentPhase,
       isTutorial: isTutorial,
@@ -197,11 +197,11 @@ export function computeDetailLayout(box, phase, options) {
       nextBtn: nextBtn,
       restartBtn: restartBtn,
       actors: actors,
-      hitboxes: hitboxes,
+      hitboxes: upgradeButtons.concat([nextBtn, restartBtn]),
     };
   }
 
-  // 失败结算态（仅正式关可能触发）：主厨同样在右侧保持可见
+  // 失败结算态（仅正式关可能触发）：主厨同样在右侧常驻可见
   if (currentPhase === 'level_fail') {
     const btnH = Math.max(MIN_HIT, Math.min(108, Math.floor(bh * 0.11)));
     const halfW = (uw - gapX) / 2;
@@ -260,11 +260,11 @@ export function computeDetailLayout(box, phase, options) {
     };
   }
 
-  // ==================== playing 态：竖屏四区域严格自上而下排布 ====================
-  const zoneGap = Math.max(8, Math.min(14, Math.floor(bh * 0.012)));
+  // ==================== playing 态：一条连续场景（出餐窗口 + 六工位产线 + 全量配料） ====================
+  const zoneGap = compact ? 4 : Math.max(6, Math.min(10, Math.floor(bh * 0.007)));
 
-  // 区域 1：顶部状态条（倒计时 / 满意度与评分 / 顾客队列）
-  const statusH = Math.max(54, Math.min(72, Math.floor(bh * 0.068)));
+  // 1. 顶部极薄物理 HUD 带
+  const statusH = compact ? 46 : Math.max(54, Math.min(64, Math.floor(bh * 0.052)));
   const statusBarRect = {
     id: 'zone_status_bar',
     x: innerLeft,
@@ -273,109 +273,95 @@ export function computeDetailLayout(box, phase, options) {
     h: statusH,
   };
 
-  // 区域 4：底部食材托盘（先从底部锁定热区高度，确保全部按钮 ≥ 88×88 且在安全区内）
-  const trayPadX = bw >= 440 ? 10 : 4;
-  const trayBtnGapX = bw >= 440 ? 8 : 6;
+  // 4. 底部带（固定两排，确保全量配料库 + 自动饮料机 drink + 顶面包 + 重做 + 出餐托盘 全部存在且 ≥ 88×88）
+  const trayPadX = compact ? 2 : 6;
+  const trayBtnGapX = compact ? 4 : 8;
   const trayColW = (uw - trayPadX * 2 - trayBtnGapX * 3) / 4;
+  const trayBtnH = compact ? MIN_HIT : Math.max(MIN_HIT, Math.min(104, Math.floor(bh * 0.082)));
+  const innerRowGap = compact ? 4 : 8;
+  const trayPadTop = compact ? 4 : 8;
+  const trayPadBottom = compact ? 4 : 6;
+  const trayH = trayPadTop + trayBtnH * 2 + innerRowGap + trayPadBottom;
+  const trayY = box.bottom - padY - trayH;
+  const trayZoneRect = {
+    id: 'zone_tray',
+    x: innerLeft,
+    y: trayY,
+    w: uw,
+    h: trayH,
+  };
+
+  const row1Y = trayY + trayPadTop;
+  const row2Y = row1Y + trayBtnH + innerRowGap;
+
+  // Row 1：底面包 / 生菜(蔬菜) / 芝士 / 番茄片（每种独立绘制 + 独立热区 ≥ 88×88）
+  const row1Specs = [
+    { id: 'bun_bottom', ingredientId: 'bun_bottom', label: '底面包', kind: 'action' },
+    { id: 'topping:lettuce', ingredientId: 'lettuce', toppingId: 'lettuce', label: '生菜', kind: 'topping' },
+    { id: 'topping:cheese', ingredientId: 'cheese', toppingId: 'cheese', label: '芝士', kind: 'topping' },
+    { id: 'topping:tomato', ingredientId: 'tomato', toppingId: 'tomato', label: '番茄', kind: 'topping' },
+  ];
+  // Row 2：可乐/雪碧自动饮料机(靠左侧/窗口侧) / 顶面包 / 清理桶 / 出餐托盘
+  const row2Specs = [
+    { id: 'drink', stationId: 'drink', label: '饮料机', kind: 'station' },
+    { id: 'bun_top', ingredientId: 'bun_top', label: '顶面包', kind: 'action' },
+    { id: 'clear', label: '清理', kind: 'action' },
+    { id: 'serve', label: '出餐', kind: 'action' },
+  ];
+
   const trayButtons = [];
-  let toppingButtons = [];
-  let actionButtons = [];
-  let trayZoneRect = null;
+  const toppingButtons = [];
+  const actionButtons = [];
+  let drinkRect = null;
+  const ingredientHitboxes = {};
 
-  if (isTutorial) {
-    // 教学关：单排 4 大格极简托盘（底面包 / 生菜 / 顶面包 / 出餐），零未解锁干扰
-    const btnH = Math.max(MIN_HIT, Math.min(112, Math.floor(bh * 0.11)));
-    const trayPadTop = 16;
-    const trayPadBottom = 8;
-    const trayH = trayPadTop + btnH + trayPadBottom;
-    const trayY = box.bottom - padY - trayH;
-    trayZoneRect = {
-      id: 'zone_tray',
-      x: innerLeft,
-      y: trayY,
-      w: uw,
-      h: trayH,
+  for (let i = 0; i < row1Specs.length; i++) {
+    const sp = row1Specs[i];
+    const rect = {
+      id: sp.id,
+      label: sp.label,
+      ingredientId: sp.ingredientId,
+      toppingId: sp.toppingId || null,
+      kind: sp.kind,
+      x: innerLeft + trayPadX + i * (trayColW + trayBtnGapX),
+      y: row1Y,
+      w: trayColW,
+      h: trayBtnH,
     };
-
-    const specs = [
-      { id: 'bun_bottom', label: '底面包', kind: 'action' },
-      { id: 'topping:lettuce', toppingId: 'lettuce', label: '生菜', kind: 'topping' },
-      { id: 'bun_top', label: '顶面包', kind: 'action' },
-      { id: 'serve', label: '出餐', kind: 'action' },
-    ];
-    for (let i = 0; i < specs.length; i++) {
-      const sp = specs[i];
-      const rect = {
-        id: sp.id,
-        label: sp.label,
-        toppingId: sp.toppingId || null,
-        kind: sp.kind,
-        x: innerLeft + trayPadX + i * (trayColW + trayBtnGapX),
-        y: trayY + trayPadTop,
-        w: trayColW,
-        h: btnH,
-      };
-      trayButtons.push(rect);
-      if (sp.kind === 'topping') toppingButtons.push(rect);
-      else actionButtons.push(rect);
-    }
-  } else {
-    // 正式多关卡：双排 8 格托盘（上排 4 配料，下排 底面包/顶面包/重做/出餐）
-    const btnH = Math.max(MIN_HIT, Math.min(96, Math.floor(bh * 0.095)));
-    const innerRowGap = 6;
-    const trayPadTop = 10;
-    const trayPadBottom = 6;
-    const trayH = trayPadTop + btnH * 2 + innerRowGap + trayPadBottom;
-    const trayY = box.bottom - padY - trayH;
-    trayZoneRect = {
-      id: 'zone_tray',
-      x: innerLeft,
-      y: trayY,
-      w: uw,
-      h: trayH,
-    };
-    const row1Y = trayY + trayPadTop;
-    const row2Y = row1Y + btnH + innerRowGap;
-
-    toppingButtons = TOPPING_IDS.map(function (id, idx) {
-      return {
-        id: 'topping:' + id,
-        toppingId: id,
-        kind: 'topping',
-        x: innerLeft + trayPadX + idx * (trayColW + trayBtnGapX),
-        y: row1Y,
-        w: trayColW,
-        h: btnH,
-      };
-    });
-    const actionSpecs = [
-      { id: 'bun_bottom', label: '底面包' },
-      { id: 'bun_top', label: '顶面包' },
-      { id: 'clear', label: '重做' },
-      { id: 'serve', label: '出餐' },
-    ];
-    actionButtons = actionSpecs.map(function (spec, idx) {
-      return {
-        id: spec.id,
-        label: spec.label,
-        kind: 'action',
-        x: innerLeft + trayPadX + idx * (trayColW + trayBtnGapX),
-        y: row2Y,
-        w: trayColW,
-        h: btnH,
-      };
-    });
-    for (let i = 0; i < toppingButtons.length; i++) trayButtons.push(toppingButtons[i]);
-    for (let i = 0; i < actionButtons.length; i++) trayButtons.push(actionButtons[i]);
+    trayButtons.push(rect);
+    if (sp.kind === 'topping') toppingButtons.push(rect);
+    else actionButtons.push(rect);
+    if (sp.ingredientId) ingredientHitboxes[sp.ingredientId] = rect;
   }
 
-  // 中间可用高度分配给区域 2（顾客区）与区域 3（灶台操作区）
+  for (let i = 0; i < row2Specs.length; i++) {
+    const sp = row2Specs[i];
+    const rect = {
+      id: sp.id,
+      label: sp.label,
+      ingredientId: sp.ingredientId || null,
+      stationId: sp.stationId || null,
+      kind: sp.kind,
+      x: innerLeft + trayPadX + i * (trayColW + trayBtnGapX),
+      y: row2Y,
+      w: trayColW,
+      h: trayBtnH,
+    };
+    trayButtons.push(rect);
+    if (sp.id === 'drink') drinkRect = rect;
+    else actionButtons.push(rect);
+    if (sp.ingredientId) ingredientHitboxes[sp.ingredientId] = rect;
+  }
+
+  // 中间可用高度分配给 区域 2（出餐窗口带）与 区域 3（中部工作带）
   const midTop = statusBarRect.y + statusBarRect.h + zoneGap;
   const midBottom = trayZoneRect.y - zoneGap;
-  const availMidH = Math.max(360, midBottom - midTop - zoneGap);
+  const availMidH = Math.max(460, midBottom - midTop - zoneGap);
 
-  // 区域 2：顾客区（左侧当前顾客面向下 + 右侧竖排订单卡）
-  const custH = Math.max(185, Math.min(420, Math.floor(availMidH * 0.44)));
+  // 2. 出餐窗口带（顶部一带：窗外顾客 + 窗口递餐台 window + 挂窗订单卡 + 收银机 register）
+  const custH = compact
+    ? Math.max(192, Math.floor(availMidH * 0.39))
+    : Math.max(250, Math.min(350, Math.floor(availMidH * 0.36)));
   const customerZoneRect = {
     id: 'zone_customer',
     x: innerLeft,
@@ -384,32 +370,56 @@ export function computeDetailLayout(box, phase, options) {
     h: custH,
   };
 
-  const custInnerPadX = bw >= 440 ? 12 : 8;
-  const custInnerPadY = 10;
-  const custInnerGap = bw >= 440 ? 12 : 8;
-  const custInnerW = uw - custInnerPadX * 2 - custInnerGap;
-  const custActorW = Math.floor(custInnerW * 0.46);
-  const orderCardW = custInnerW - custActorW;
-  const custInnerH = custH - custInnerPadY * 2;
+  const czPadX = compact ? 2 : 6;
+  const czPadY = compact ? 2 : 6;
+  const czGap = compact ? 4 : 8;
+  const czInnerW = uw - czPadX * 2 - czGap * 2;
+
+  const registerW = Math.max(MIN_HIT, Math.min(132, Math.floor(czInnerW * 0.23)));
+  const leftColW = Math.max(MIN_HIT, Math.floor((czInnerW - registerW) * 0.49));
+  const orderCardW = Math.max(MIN_HIT, czInnerW - registerW - leftColW);
+
+  const windowH = compact ? MIN_HIT : Math.max(MIN_HIT, Math.min(102, Math.floor(custH * 0.31)));
+  const winGapY = compact ? 4 : 6;
+  const custActorH = Math.max(92, custH - czPadY * 2 - windowH - winGapY);
 
   const customerRect = {
     id: 'customer',
-    x: innerLeft + custInnerPadX,
-    y: customerZoneRect.y + custInnerPadY,
-    w: custActorW,
-    h: custInnerH,
+    x: innerLeft + czPadX,
+    y: customerZoneRect.y + czPadY,
+    w: leftColW,
+    h: custActorH,
+  };
+  const windowRect = {
+    id: 'window',
+    stationId: 'window',
+    label: '出餐窗口',
+    x: innerLeft + czPadX,
+    y: customerRect.y + customerRect.h + winGapY,
+    w: leftColW,
+    h: windowH,
   };
   const orderCardRect = {
     id: 'order_card',
-    x: customerRect.x + customerRect.w + custInnerGap,
-    y: customerZoneRect.y + custInnerPadY,
+    x: customerRect.x + customerRect.w + czGap,
+    y: customerZoneRect.y + czPadY,
     w: orderCardW,
-    h: custInnerH,
+    h: custH - czPadY * 2,
+  };
+  const registerH = Math.max(MIN_HIT, Math.min(custH - czPadY * 2, Math.floor(custH * 0.64)));
+  const registerRect = {
+    id: 'register',
+    stationId: 'register',
+    label: '收银机',
+    x: orderCardRect.x + orderCardRect.w + czGap,
+    y: customerZoneRect.y + custH - czPadY - registerH,
+    w: registerW,
+    h: registerH,
   };
 
-  // 区域 3：灶台操作区（顶部分步引导条 + 同横向带：煎锅 / 汉堡餐盘 / 主厨海绵宝宝）
+  // 3. 中部工作带（主厨海绵宝宝站立于组装台后 + 从左到右单向流：grill -> griddle -> assembly -> sauce）
   const stoveTop = customerZoneRect.y + customerZoneRect.h + zoneGap;
-  const stoveH = Math.max(180, midBottom - stoveTop);
+  const stoveH = Math.max(240, midBottom - stoveTop);
   const stoveZoneRect = {
     id: 'zone_stove',
     x: innerLeft,
@@ -418,9 +428,9 @@ export function computeDetailLayout(box, phase, options) {
     h: stoveH,
   };
 
-  const stovePadX = bw >= 440 ? 10 : 6;
-  const stovePadY = 10;
-  const bannerH = Math.max(34, Math.min(44, Math.floor(stoveH * 0.13)));
+  const stovePadX = compact ? 2 : 6;
+  const stovePadY = compact ? 4 : 8;
+  const bannerH = compact ? 26 : Math.max(32, Math.min(40, Math.floor(stoveH * 0.08)));
   const guideBannerRect = {
     id: 'guide_banner',
     x: innerLeft + stovePadX,
@@ -429,41 +439,95 @@ export function computeDetailLayout(box, phase, options) {
     h: bannerH,
   };
 
-  const deckTop = guideBannerRect.y + guideBannerRect.h + 10;
-  const deckBottom = stoveZoneRect.y + stoveZoneRect.h - stovePadY;
-  const deckH = Math.max(MIN_HIT, deckBottom - deckTop);
-  const deckGap = bw >= 440 ? 10 : 6;
+  const workTop = guideBannerRect.y + guideBannerRect.h + (compact ? 4 : 8);
+  const workBottom = stoveZoneRect.y + stoveZoneRect.h - stovePadY;
+  const workAvailH = Math.max(MIN_HIT * 2 + 8, workBottom - workTop);
+
+  // 下半：连续木质操作台面，四工位从左到右严格递增 x：grill < griddle < assembly < sauce
+  const stationRowH = compact
+    ? Math.max(MIN_HIT, Math.min(102, Math.floor(workAvailH * 0.36)))
+    : Math.max(MIN_HIT, Math.min(248, Math.floor(workAvailH * 0.44)));
+  const stationRowY = workBottom - stationRowH;
+  const deckGap = compact ? 4 : 8;
   const deckW = uw - stovePadX * 2;
+  const availColsW = deckW - deckGap * 3;
 
-  const grillW = Math.max(MIN_HIT, Math.floor((deckW - deckGap * 2) * 0.30));
-  const plateW = Math.max(MIN_HIT, Math.floor((deckW - deckGap * 2) * 0.37));
-  const chefW = Math.max(MIN_HIT, deckW - deckGap * 2 - grillW - plateW);
-
-  const grillH = Math.max(MIN_HIT, Math.min(deckH, 340));
-  const plateH = Math.max(MIN_HIT, Math.min(deckH, 350));
-  const chefH = Math.max(MIN_HIT, Math.min(deckH, 350));
+  // 四工位均 ≥ 88，组装台略宽作为核心工作台锚点
+  const baseUnitW = Math.max(MIN_HIT, Math.floor(availColsW * 0.235));
+  const grillW = baseUnitW;
+  const griddleW = baseUnitW;
+  const sauceW = baseUnitW;
+  const assemblyW = Math.max(MIN_HIT, availColsW - grillW - griddleW - sauceW);
 
   const grillRect = {
     id: 'grill',
+    stationId: 'grill',
+    ingredientId: 'patty',
+    label: '烤肉饼架',
     x: innerLeft + stovePadX,
-    y: deckTop + Math.floor((deckH - grillH) / 2),
+    y: stationRowY,
     w: grillW,
-    h: grillH,
+    h: stationRowH,
   };
-  const plateRect = {
-    id: 'plate',
+  const griddleRect = {
+    id: 'griddle',
+    stationId: 'griddle',
+    label: '煎蛋铁板',
     x: grillRect.x + grillRect.w + deckGap,
-    y: deckTop + Math.floor((deckH - plateH) / 2),
-    w: plateW,
-    h: plateH,
+    y: stationRowY,
+    w: griddleW,
+    h: stationRowH,
   };
-  // 主厨海绵宝宝位于灶台后侧（与煎锅/餐盘同横向带，靠下微贴厨师站位线，面向柜台/顾客）
+  const assemblyRect = {
+    id: 'assembly',
+    stationId: 'assembly',
+    label: '组装台',
+    x: griddleRect.x + griddleRect.w + deckGap,
+    y: stationRowY,
+    w: assemblyW,
+    h: stationRowH,
+  };
+  const sauceRect = {
+    id: 'sauce',
+    stationId: 'sauce',
+    ingredientId: 'sauce',
+    toppingId: 'sauce',
+    label: '酱汁台',
+    x: assemblyRect.x + assemblyRect.w + deckGap,
+    y: stationRowY,
+    w: sauceW,
+    h: stationRowH,
+  };
+
+  // 上半：主厨海绵宝宝站立于组装操作台后方（作为整个工作带的视觉锚点，严格不压住任何工位热区）
+  const chefGapY = compact ? 4 : 6;
+  const chefAvailH = Math.max(100, stationRowY - chefGapY - workTop);
+  const chefW = Math.max(132, Math.min(220, Math.floor(deckW * 0.38)));
+  const assemblyCenterX = assemblyRect.x + assemblyRect.w / 2;
+  const chefX = Math.max(
+    innerLeft + stovePadX,
+    Math.min(innerLeft + uw - stovePadX - chefW, Math.round(assemblyCenterX - chefW / 2))
+  );
   const chefRect = {
     id: CHEF_ACTOR_INFO.id,
-    x: plateRect.x + plateRect.w + deckGap,
-    y: deckTop + Math.floor((deckH - chefH) / 2),
+    x: chefX,
+    y: workTop,
     w: chefW,
-    h: chefH,
+    h: chefAvailH,
+  };
+
+  // 补齐 7 种配料独立热区映射（patty -> grill, sauce -> sauce, 其余 5 种在 trayZone）
+  ingredientHitboxes.patty = grillRect;
+  ingredientHitboxes.sauce = sauceRect;
+
+  const stations = {
+    grill: grillRect,
+    griddle: griddleRect,
+    assembly: assemblyRect,
+    sauce: sauceRect,
+    drink: drinkRect,
+    register: registerRect,
+    window: windowRect,
   };
 
   const zones = {
@@ -491,8 +555,15 @@ export function computeDetailLayout(box, phase, options) {
     },
   ];
 
-  // 所有可点热区均 ≥ 88×88、落在安全区内、互不重叠，且不与主厨/顾客包围盒重叠
-  const hitboxes = [grillRect].concat(trayButtons);
+  // 所有可点热区均 ≥ 88×88、落在安全区内、互不重叠、且不与主厨/顾客/订单卡重叠
+  const hitboxes = [
+    windowRect,
+    registerRect,
+    grillRect,
+    griddleRect,
+    assemblyRect,
+    sauceRect,
+  ].concat(trayButtons);
 
   return {
     phase: 'playing',
@@ -502,11 +573,15 @@ export function computeDetailLayout(box, phase, options) {
     box: box,
     cx: cx,
     zones: zones,
-    // 兼容旧字段名同时提供清晰的新字段
+    stations: stations,
+    ingredientHitboxes: ingredientHitboxes,
+    // 兼容既有字段名同时暴露清晰的六工位与窗口字段
     hudRect: statusBarRect,
     statusBarRect: statusBarRect,
     customerZoneRect: customerZoneRect,
     customerRect: customerRect,
+    windowRect: windowRect,
+    registerRect: registerRect,
     orderRect: orderCardRect,
     orderCardRect: orderCardRect,
     stoveZoneRect: stoveZoneRect,
@@ -514,7 +589,11 @@ export function computeDetailLayout(box, phase, options) {
     bannerRect: guideBannerRect,
     guideBannerRect: guideBannerRect,
     grillRect: grillRect,
-    plateRect: plateRect,
+    griddleRect: griddleRect,
+    assemblyRect: assemblyRect,
+    plateRect: assemblyRect,
+    sauceRect: sauceRect,
+    drinkRect: drinkRect,
     chefRect: chefRect,
     trayZoneRect: trayZoneRect,
     trayButtons: trayButtons,
